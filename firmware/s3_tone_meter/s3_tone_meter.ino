@@ -52,6 +52,7 @@ static uint32_t period_us = 10;
 static bool running = true, raw_once = true;
 static int gain = -1; // -1: automatic
 static int missed;
+static int fixed_tune = 999; // kHz; 999: step through TUNE[]
 
 static float capture() { // returns the longest single step, us
   static portMUX_TYPE mux = portMUX_INITIALIZER_UNLOCKED;
@@ -90,8 +91,8 @@ static void fft() {
 }
 
 static void measure(int tune) {
-  phy_set_freq(2440, tune);
-  delayMicroseconds(200);
+  static int tuned = 9999;
+  if (tune != tuned) { phy_set_freq(2440, tune); delayMicroseconds(200); tuned = tune; }
   missed = 0;
   float worst = capture();
   if (missed) { Serial.printf("# receiver not running: %d of %d samples failed\n", missed, N); delay(500); return; }
@@ -109,15 +110,20 @@ static void measure(int tune) {
   }
   fft();
   float bin = 1e3f / period_us / N, top = 0, sum = 0, own = 0, at = 0;
+  int pk = 0;
   for (int k = 0; k < N; k++) {
     float e = re[k] * re[k] + im[k] * im[k], khz = tune + (k < N / 2 ? k : k - N) * bin;
     sum += e;
     if (k <= 3 || k >= N - 3) continue;                           // our own centre
     if (fabsf(khz) < 1.5f) { if (e > own) own = e; continue; }    // our crystal's 61st harmonic
-    if (e > top) { top = e; at = khz; }
+    if (e > top) { top = e; at = khz; pk = k; }
+  }
+  if (pk) { // place the peak between bins, from its neighbours (Hann window)
+    float a = hypotf(re[pk - 1], im[pk - 1]), b = hypotf(re[pk], im[pk]), c = hypotf(re[pk + 1], im[pk + 1]);
+    at += bin * (c >= a ? (2 * c - b) / (b + c) : -(2 * a - b) / (b + a));
   }
   float noise = (sum - top - own) / N + 1e-3f;
-  Serial.printf("%lu %d %.1f %.1f %.1f %.1f %.1f\n", millis(), tune, at, 10 * log10f(top / noise + 1e-9f),
+  Serial.printf("%lu %d %.3f %.1f %.1f %.1f %.1f\n", millis(), tune, at, 10 * log10f(top / noise + 1e-9f),
                 10 * log10f(top + 1e-9f), 10 * log10f(noise), 10 * log10f(own + 1e-9f));
 }
 
@@ -141,7 +147,8 @@ void loop() {
   static int i;
   while (Serial.available()) {
     int c = Serial.read();
-    if (c == 'x') running = !running;
+    if (c == 'T') { fixed_tune = Serial.parseInt(); Serial.printf("# tuning %d\n", fixed_tune); }
+    else if (c == 'x') running = !running;
     else if (c == 'r') raw_once = true;
     else if (c == 'a') { gain = -1; phy_force_rx_gain(0, 0); Serial.println("# gain automatic"); }
     else if (c == '+' || c == '-') {
@@ -149,6 +156,6 @@ void loop() {
       phy_force_rx_gain(1, gain); Serial.printf("# gain %d\n", gain);
     }
   }
-  if (running) measure(TUNE[i++ & 3]);
-  delay(40);
+  if (running) measure(fixed_tune == 999 ? TUNE[i++ & 3] : fixed_tune);
+  delay(fixed_tune == 999 ? 40 : 10);
 }

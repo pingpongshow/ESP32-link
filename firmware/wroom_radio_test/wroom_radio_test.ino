@@ -101,10 +101,29 @@ static void chirps(int sf) {
   Serial.printf("late changes: %u of %d (should be 0)\n", late, n * 10);
 }
 
+// Small steps, for checking with s3_tone_meter. The frequency word is written a
+// byte at a time; EDGE is where the low two bytes must change together.
+static const uint32_t EDGE = 0x315500; // 39 kHz below 2440 MHz
+static void flip(const char *name, uint32_t a, uint32_t b) {
+  Serial.printf("= %s\n", name);
+  for (uint32_t t = millis(); millis() - t < 1500;) { set_word(a); set_word(b); }
+}
+static void steps() {
+  on();
+  set_word(EDGE);
+  for (int k = -28; k <= 28; k += 4) { set_word(EDGE + k); Serial.printf("= step %d\n", k); delay(250); }
+  set_word(EDGE);
+  Serial.println("= still"); delay(1500);
+  flip("flip one byte", EDGE + 32, EDGE + 33);
+  flip("flip two bytes", EDGE - 1, EDGE);
+  Serial.println("= end");
+  off();
+}
+
 static void help() {
   Serial.printf("\nwroom_radio_test, centre 2440 MHz, attenuation %d\n"
     " t  steady tone, 5 s\n s  tone stepping 100 kHz up every second, 5 steps\n"
-    " 7  chirp packets, SF7     9  chirp packets, SF9\n"
+    " f  small steps and fast flips, 8 s\n 7  chirp packets, SF7     9  chirp packets, SF9\n"
     " m  measure frequency-change time (no tone)\n + stronger   - weaker\n", att);
 }
 
@@ -129,6 +148,7 @@ void loop() {
       on();
       for (int i = 0; i < 5; i++) { set_word(word_for(CENTRE + i * 100e3)); Serial.printf("+%d kHz\n", i * 100); delay(1000); }
       off(); break;
+    case 'f': steps(); break;
     case '7': chirps(7); break;
     case '9': chirps(9); break;
     case 'm': timing(); break;
