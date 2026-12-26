@@ -1,0 +1,71 @@
+# ESP32-link
+
+A long-range, low-rate 2.4 GHz data link using chirp modulation on the ESP32's
+own radio. **Status: works in simulation; not yet proven on a radio.** There is
+no radio driver yet. That is stage 2, which needs hardware measurements.
+
+| Folder | Contents |
+|---|---|
+| `modem/` | Chirp modem, plain C, no ESP32 calls |
+| `link/` | Packets, resends, rate control, recovery |
+| `node/` | Modem-board side of the host port; plain serial mode |
+| `host/` | Host library (also an Arduino library) |
+| `sim/` | Simulated radio path and two-station world |
+| `tools/` | `linkctl` command line, `sim_ports` virtual modems, firmware build |
+| `firmware/modem_bench` | Modem speed test on a real chip; no radio used |
+| `firmware/wroom_radio_test` | Experiment: chirps from the original ESP32 |
+
+## Build and test (Mac or Linux)
+
+    cmake -S . -B build && cmake --build build -j8
+    ctest --test-dir build -j8 --output-on-failure     about 2 minutes
+
+`build/modem_sim full` uses five times as many packets per point.
+`-DSANITIZE=ON` adds memory and undefined-behaviour checks.
+
+## Try it without hardware
+
+    build/sim_ports                       prints two port names; type a dB value to change the signal
+    build/linkctl PORT_B listen
+    build/linkctl PORT_A send "hello"     also: chat, sendfile, recvfile, status, rate, auto
+
+`sim_ports --serial` gives plain bytes in, bytes out.
+
+## Firmware
+
+    tools/build_firmware.sh               needs arduino-cli and the esp32 core 2.0.17
+
+`modem_bench` reports how much of a core the receiver needs at 250,000 samples a
+second. It runs on an ESP32-S3 (up to SF11) or an original ESP32 (up to SF10).
+
+`wroom_radio_test` sends nothing until a key is pressed. Read the notes at the
+top of the file first.
+
+## Results in simulation
+
+Signal needed for 10% packet loss, dB in 200 kHz, 60 packets per point (so good
+to about 0.3 dB). Payloads 60, 40 and 30 bytes.
+
+| Case | SF7 | SF9 | SF11 |
+|---|---|---|---|
+| Ideal receiver | -9.0 | -14.8 | -20.6 |
+| This receiver, no frequency error | -8.7 | -14.3 | -20.0 |
+| 50 kHz error, receiver retuned | -8.5 | -14.1 | -20.0 |
+| The same with 0.2 ppm/s drift | -8.6 | -14.5 | -18.8 |
+| 50 kHz error, not retuned | -6.2 | -12.7 | -18.2 |
+| Not retuned, with 0.2 ppm/s drift | -6.2 | -12.6 | -13.0 |
+
+The link retunes itself after the first packet. A 20 kB file at +5 dB took 34 s
+(4.7 kbps), including the start at the slowest rate.
+
+## What a radio driver must do
+
+Implement `el_radio` in `link/el_link.h`, and:
+
+- Deliver 8-bit I/Q at 250 kS/s to `el_rx_push()`.
+- **Replace lost samples with zeros.** Filled gaps of 0.1 ms cost almost nothing;
+  a gap that is skipped loses the packet.
+- **Keep the carrier phase continuous.** Gaps of 10 us between bursts cost about
+  1 dB and 50 us about 3 dB, but a random phase after each gap never decodes.
+- Know its transmit-to-receive time and set `turnaround_ms` on both ends.
+- Report a packet in progress through `busy()`.
