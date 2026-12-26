@@ -14,7 +14,12 @@ for chip in ${1:-esp32 esp32s3}; do
     --build-property "compiler.cpp.extra_flags=-DEL_SF_MAX=$sf" "$b/modem_bench"
   echo "== Telemetry, $chip"
   arduino-cli compile -b esp32:esp32:$chip --library host --output-dir "$b/out-telemetry" host/examples/Telemetry
-  [ "$chip" = esp32 ] || continue
+  if [ "$chip" = esp32s3 ]; then
+    echo "== s3_tone_meter, $chip"
+    arduino-cli compile -b esp32:esp32:$chip:CDCOnBoot=cdc,USBMode=hwcdc \
+      --output-dir "$b/out-tone" firmware/s3_tone_meter
+    continue
+  fi
   mkdir -p "$b/wroom_radio_test/src"
   cp firmware/wroom_radio_test/*.ino "$b/wroom_radio_test/"; cp modem/* "$b/wroom_radio_test/src/"
   echo "== wroom_radio_test, $chip"

@@ -1,7 +1,8 @@
 # ESP32-link
 
 A long-range, low-rate 2.4 GHz data link using chirp modulation on the ESP32's
-own radio. **Status: works in simulation; not yet proven on a radio.** There is
+own radio. **Status: works in simulation. On hardware, only a
+steady tone has been sent and received.** There is
 no radio driver yet. That is stage 2, which needs hardware measurements.
 
 | Folder | Contents |
@@ -13,7 +14,8 @@ no radio driver yet. That is stage 2, which needs hardware measurements.
 | `sim/` | Simulated radio path and two-station world |
 | `tools/` | `linkctl` command line, `sim_ports` virtual modems, firmware build |
 | `firmware/modem_bench` | Modem speed test on a real chip; no radio used |
-| `firmware/wroom_radio_test` | Experiment: chirps from the original ESP32 |
+| `firmware/wroom_radio_test` | Experiment: tone and chirps from the original ESP32 |
+| `firmware/s3_tone_meter` | Experiment: an ESP32-S3 as a narrow receiver, to check it |
 
 ## Build and test (Mac or Linux)
 

@@ -1,5 +1,6 @@
-// EXPERIMENT, untested on hardware: can the original ESP32 (WROOM-32) transmit
-// chirps? It drives the chip's factory-calibration tone generator and steers
+// EXPERIMENT: can the original ESP32 (WROOM-32) transmit chirps? The steady tone
+// works (2026-12-26, received by firmware/s3_tone_meter); steps and chirps are
+// untested. It drives the chip's factory-calibration tone generator and steers
 // the synthesiser under it. These are undocumented functions, found by reading
 // libphy.a and the chip's ROM; both ROM revisions have identical code.
 // Works only with the Arduino ESP32 2.0.x core it was read from.
@@ -8,7 +9,8 @@
 // Test through a cable and attenuators where the board allows it. This is not
 // a Wi-Fi signal, so the module's approval does not cover it.
 //
-// To see it you need a spectrum analyser, or an SDR that reaches 2.44 GHz.
+// To see it: firmware/s3_tone_meter on an ESP32-S3, a spectrum analyser, or an
+// SDR that reaches 2.44 GHz.
 #include <WiFi.h>
 #include <esp_wifi.h>
 #include "src/el_modem.h"
@@ -24,7 +26,7 @@ void ram_txcal_work_mode(void);            // back to normal
 
 #define SDM_STEP_HZ (40e6 * 0.75 / 65536)  // 457.76 Hz, 40 MHz crystal
 static const double CENTRE = 2440e6;
-static int att = 80;      // larger is weaker; the step size is not known yet
+static int att = 80;      // larger should be weaker (not yet measured), 0 to 120
 static float write_us;    // time for one frequency change
 static el_tx tx;
 static uint32_t *words;
