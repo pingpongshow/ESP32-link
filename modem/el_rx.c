@@ -235,8 +235,12 @@ static void lock(el_rx *r)
         float up[10], u1[10], u2[10], dn[10];
         for (int j = 0; j < 10; j++) {
             float e = take(r, p0 + (j - 6) * n * sp, c * hz) + 1e-9f;
-            up[j] = near_bin(r, 0, 0) / e; u1[j] = near_bin(r, 0, s1) / e;
-            u2[j] = near_bin(r, 0, s2) / e; dn[j] = near_bin(r, 1, 0) / e;
+            /* Only what the sum below uses: this is the longest step of all, and
+             * the driver's sample buffer has to outlast it. */
+            if (j <= 4) up[j] = near_bin(r, 0, 0) / e;
+            if (j >= 2 && j <= 5) u1[j] = near_bin(r, 0, s1) / e;
+            if (j >= 3 && j <= 6) u2[j] = near_bin(r, 0, s2) / e;
+            if (j >= 4) dn[j] = near_bin(r, 1, 0) / e;
         }
         for (int m = 4; m <= 7; m++) {
             float s = up[m - 4] + up[m - 3] + u1[m - 2] + u2[m - 1] + dn[m] + dn[m + 1] + dn[m + 2];
