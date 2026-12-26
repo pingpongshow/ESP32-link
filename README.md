@@ -8,7 +8,7 @@ functions and works only with the Arduino ESP32 core 2.0.x.
 
 | Folder | Contents |
 |---|---|
-| `modem/` | Chirp modem, plain C, no ESP32 calls |
+| `modem/` | Chirp modem, and experimental BPSK/QPSK packets, plain C, no ESP32 calls |
 | `link/` | Packets, resends, rate control, recovery |
 | `node/` | Modem-board side of the host port; plain serial mode |
 | `host/` | Host library (also an Arduino library) |
@@ -22,6 +22,29 @@ functions and works only with the Arduino ESP32 core 2.0.x.
 | `firmware/s3_tone_meter` | Experiment: an ESP32-S3 as a receiver, live or recording |
 | `firmware/s3_live_rx` | Experiment: live packet receiver on an ESP32-S3 |
 | `tools/decode_capture.c` | Decodes an S3 recording with the real modem |
+
+## Measured speeds
+
+Between an ESP32-S3 and an original ESP32 on a bench, weakest drive, strong signal:
+
+| Mode | Files, with answers | One way, no answers |
+|---|---|---|
+| Fast (SF7) | 5.3 to 5.7 kbit/s | 7 kbit/s |
+| Medium (SF9) | 1.4 to 1.5 kbit/s | 2.5 kbit/s |
+| Slow (SF11) | not tested, needs two S3s | 0.76 kbit/s |
+
+A short message takes about 0.3 s. Plain serial runs at 4.7 to 5.4 kbit/s one way, and
+2.7 to 5.5 kbit/s in all when both ends send at once. Details are in `PLAN.md`.
+
+**Experimental, in `radio_bench` only:** single packets one way, no answers or resends.
+
+| Mode | One way, 255-byte packets | Packets that arrived |
+|---|---|---|
+| BPSK | 22 to 28 kbit/s | 48 to 59 of 60 |
+| QPSK | 39 to 41 kbit/s | 56 to 59 of 60 |
+
+In simulation these need about 12 dB more signal than Fast, so they suit short distances.
+`link_node` cannot use them yet.
 
 ## Build and test (Mac or Linux)
 

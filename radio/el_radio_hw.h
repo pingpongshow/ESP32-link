@@ -11,6 +11,7 @@
 #include <esp_wifi.h>
 #include <math.h>
 #include "el_chirp.h"
+#include "el_psk.h"
 
 void app_packet(const uint8_t *d, int len, const el_rx_info *info);
 void app_sent(void);           /* the radio is receiving again */
@@ -75,10 +76,15 @@ static struct {
     el_rx *rx;
     el_tx tx;
     el_chirp chirp;
+    el_psk psk;
+    el_psk_tx ptx;
+    el_psk_rx prx;
+    volatile int use_psk;        /* experiment: send R.psk instead of R.chirp */
     volatile uint32_t wr, zeros, late, worst, failed, tx_late, to_tx_us, to_rx_us;
     volatile int cmd;            /* 0 receive, 1 send, 2 fine tune, 3 stand aside */
     volatile int aside;
     volatile int sent;
+    volatile int keep;           /* a BPSK or QPSK packet is arriving: do not pause for interrupts */
     uint32_t rd, lost, busy, word, rx_word;
     int gain, gain_min, gain_max, gain_hold, att, sf;
     volatile int32_t level;      /* smoothed |I| + |Q|, clipping starts near 16000 */
@@ -87,6 +93,12 @@ static struct {
     volatile int avg;            /* samples averaged, less 1; longer rejects other channels better */
     float avg_us[2];             /* measured: 128 and 256 samples */
 } R;
+
+/* Rates: SF7 to SF11 are chirps, 1 is BPSK and 2 is QPSK (experimental). */
+static void rx_restart(int sf) { if (sf <= 2) el_psk_rx_reset(&R.prx); else el_rx_set_sf(R.rx, sf); }
+static int rx_busy(void) { return R.sf <= 2 ? el_psk_rx_busy(&R.prx) : el_rx_busy(R.rx); }
+/* A little above the channel, all phase turns fit in one register byte at 2440 MHz. */
+#define PSK_OFFSET 20e3
 
 static inline void IRAM_ATTR sdm_reg(int r, uint32_t v)
 {
@@ -142,10 +154,14 @@ static void IRAM_ATTR radio_send_now(portMUX_TYPE *mux)
     tone_on();
     R.to_tx_us = micros() - t0;
     uint32_t step = getCpuFrequencyMhz() * 1000000u / EL_CHIRP_RATE, next = ESP.getCycleCount() + step;
-    while (!el_chirp_done(&R.chirp)) {
-        portENTER_CRITICAL(mux); /* opened every 2 ms */
-        for (int i = 0; i < 200 && !el_chirp_done(&R.chirp); i++) {
-            uint32_t w = el_chirp_next(&R.chirp);
+    const int psk = R.use_psk;
+    #define R_DONE() (psk ? el_psk_done(&R.psk) : el_chirp_done(&R.chirp))
+    while (!R_DONE()) {
+        /* Opened every 2 ms, but not inside a BPSK or QPSK packet (51 ms at most), where
+         * a setting held too long turns the phase too far. */
+        portENTER_CRITICAL(mux);
+        for (int i = 0; i < (psk ? 10000 : 200) && !R_DONE(); i++) {
+            uint32_t w = psk ? el_psk_next(&R.psk) : el_chirp_next(&R.chirp);
             if ((int32_t)(ESP.getCycleCount() - next) > 240) R.tx_late++;
             while ((int32_t)(ESP.getCycleCount() - next) < 0) {}
             sdm_move(w);
@@ -156,6 +172,7 @@ static void IRAM_ATTR radio_send_now(portMUX_TYPE *mux)
     while ((int32_t)(ESP.getCycleCount() - next) < 0) {}
     t0 = micros();
     tone_off();
+    R.use_psk = 0;
     R.to_rx_us = micros() - t0;
 }
 
@@ -171,7 +188,7 @@ static void IRAM_ATTR radio_core1(void *)
         uint32_t next = ESP.getCycleCount() + step;
         while (!R.cmd) {
             portENTER_CRITICAL(&mux); /* opened 10 times a second: the watchdog allows 300 ms */
-            for (int k = 0; k < 25000 && !R.cmd; k++) {
+            for (int k = 0; (k < 25000 || (R.keep && k < 60000)) && !R.cmd; k++) {
                 int32_t behind = (int32_t)(ESP.getCycleCount() - next);
                 if (behind > 48) { R.late++; if (behind > (int32_t)R.worst) R.worst = (uint32_t)behind; }
                 /* Missed samples become zeros. Chasing them would put many in the
@@ -241,17 +258,32 @@ static int radio_sending(void) { return R.cmd == 1 || R.sent; }
 static void radio_listen(int sf, float offset_hz)
 {
     uint32_t w = word_of(RADIO_MHZ * 1e6 + offset_hz);
-    if (sf != R.sf || w != R.rx_word) { R.sf = sf; el_rx_set_sf(R.rx, sf); }
+    if (sf != R.sf || w != R.rx_word) { R.sf = sf; rx_restart(sf); }
     if (w == R.rx_word && w == R.word) return;
     R.rx_word = w;
     if (radio_sending()) return; /* used when it goes back to receiving */
     if (fabs(R.tx_hz - R.tuned_hz) > 1.5e6) radio_tune(R.tx_hz); else R.cmd = 2;
 }
+static int radio_send_psk(double offset_hz, int bits, int slots, int symbols, el_psk_tx *pkt)
+{
+    if (radio_sending()) return -1;
+    while (R.cmd) {}
+    el_psk_start(&R.psk, R.tx_hz + offset_hz, bits, slots, symbols);
+    R.psk.pkt = pkt;
+    R.chirp.base = R.psk.base; /* where the tone starts */
+    R.use_psk = 1; R.cmd = 1;
+    return 0;
+}
+
 static int radio_send(int sf, const uint8_t *d, int len)
 {
     if (radio_sending()) return -1;
     if (fabs(R.tx_hz - R.tuned_hz) > 1.5e6) radio_tune(R.tx_hz);
     while (R.cmd) {}
+    if (sf <= 2) {
+        if (el_psk_tx_start(&R.ptx, sf, d, len)) return -2;
+        return radio_send_psk(PSK_OFFSET, sf, 2, R.ptx.total + 1, &R.ptx);
+    }
     if (el_tx_start(&R.tx, &R.rx->cfg, sf, d, len)) return -2;
     el_chirp_start(&R.chirp, &R.tx, R.tx_hz, R.write_us);
     R.cmd = 1;
@@ -266,25 +298,27 @@ static void radio_core0(void *)
     for (;;) {
         uint32_t now = millis();
         if (now != polled) { polled = now; app_poll(now); }
-        if (R.sent) { R.rd = R.wr / 64 * 64; el_rx_set_sf(R.rx, R.sf); R.sent = 0; app_sent(); }
+        if (R.sent) { R.rd = R.wr / 64 * 64; rx_restart(R.sf); R.sent = 0; app_sent(); }
         /* The chip's own gain control jumps inside packets, so ours only moves
          * between them, or down during the opening chirps if they are too strong. */
         int32_t lv = R.level;
-        int busy = el_rx_busy(R.rx), g = R.gain;
+        int busy = rx_busy(), g = R.gain;
         if (lv > 3000) loud = now;
         if (!R.gain_hold && !radio_sending() && now - moved > 1) {
-            if (lv > 7000 && R.rx->state < 3 /* no packet data yet */ && g > R.gain_min) g -= lv > 11000 ? 16 : 8;
+            if (lv > 7000 && (R.sf <= 2 ? !busy : R.rx->state < 3) /* no packet data yet */ && g > R.gain_min) g -= lv > 11000 ? 16 : 8;
             else if (!busy && now - loud > 10000 && g < R.gain_max) { g += 8; loud = now; }
             if (g < R.gain_min) g = R.gain_min;
             if (g != R.gain) { R.gain = g; moved = now; rom_rx_gain_force(1, g); }
         }
         if (R.wr - R.rd < 64) { vTaskDelay(1); continue; }
         if (R.wr - R.rd > R_RING - 600) { /* fell behind: start again from now */
-            R.lost += R.wr - R.rd; R.rd = R.wr / 64 * 64; el_rx_set_sf(R.rx, R.sf);
+            R.lost += R.wr - R.rd; R.rd = R.wr / 64 * 64; rx_restart(R.sf);
             vTaskDelay(1); continue;
         }
         uint32_t t0 = micros(), at = R.rd % R_RING;
-        el_rx_push(R.rx, R.ring[at / R_BLOCK] + at % R_BLOCK, 64);
+        const el_iq8 *in = R.ring[at / R_BLOCK] + at % R_BLOCK;
+        if (R.sf <= 2) el_psk_rx_push(&R.prx, in, 64); else el_rx_push(R.rx, in, 64);
+        R.keep = R.sf <= 2 && el_psk_rx_busy(&R.prx);
         R.rd += 64;
         R.busy += micros() - t0;
     }
@@ -323,6 +357,7 @@ static const char *radio_begin(int sf)
     el_modem_cfg c;
     el_modem_default(&c);
     el_rx_init(R.rx, &c, sf, radio_got, NULL);
+    el_psk_rx_init(&R.prx, radio_got, NULL);
     static TaskHandle_t t1;
     if (xTaskCreatePinnedToCore(radio_core1, "radio", 3072, NULL, 20, &t1, 1) != pdPASS) return "not enough memory";
     if (xTaskCreatePinnedToCore(radio_core0, "modem", 6144, NULL, 1, NULL, 0) != pdPASS) { vTaskDelete(t1); return "not enough memory"; }
