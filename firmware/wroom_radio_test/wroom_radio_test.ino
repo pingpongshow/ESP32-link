@@ -46,6 +46,27 @@ static inline void IRAM_ATTR reg(int r, int v) { rom_chip_i2c_writeReg(99, 0, r,
 static inline void IRAM_ATTR low1(uint32_t w) { reg(5, w & 255); }
 static inline void IRAM_ATTR low2(uint32_t w) { reg(4, w >> 8 & 255); reg(5, w & 255); }
 
+// Between the two byte writes the frequency is briefly wrong by 117 kHz, which
+// turns the phase by 84 degrees. So go through a middle low byte: wrong by half as
+// much one way, then the other way, and the phase comes out right.
+static bool smooth = true;
+static inline int IRAM_ATTR middle(uint32_t from, uint32_t to) {
+  int m = (int)to - 128 * (int)((from >> 8) + (to >> 8));
+  return m < 0 ? 0 : m > 255 ? 255 : m;
+}
+static inline void IRAM_ATTR move(uint32_t from, uint32_t to) {
+  if (from >> 8 == to >> 8) { low1(to); return; }
+  if (smooth) reg(5, middle(from, to));
+  reg(4, to >> 8 & 255);
+  reg(5, to & 255);
+}
+// Phase left over (cycles) when the middle byte had to be limited: big jumps.
+static double left_over(uint32_t from, uint32_t to) {
+  if (!smooth || from >> 8 == to >> 8) return 0;
+  int m = middle(from, to);
+  return ((double)((from & ~255u) + m) + (double)((to & ~255u) + m) - 2.0 * to) * SDM_STEP_HZ * 1.97e-6;
+}
+
 static void on() {
   txcal_debuge_mode(0);
   set_word(word_for(CENTRE));
@@ -82,13 +103,19 @@ static void chirps(int sf) {
   el_fm fm = { rec, SDM_STEP_HZ, 0 };
   el_tx_start(&tx, &c, sf, (const uint8_t *)msg, sizeof msg - 1);
   int n = 0;
-  while (!el_tx_done(&tx) && n < MAX_WORDS) words[n++] = word_for(CENTRE + el_fm_next(&fm, &tx));
+  uint32_t was = word_for(CENTRE);
+  while (!el_tx_done(&tx) && n < MAX_WORDS) {
+    words[n] = word_for(CENTRE + el_fm_next(&fm, &tx));
+    fm.err -= left_over(was, words[n]);
+    was = words[n++];
+  }
   if (!el_tx_done(&tx)) { Serial.println("packet too long"); return; }
   Serial.printf("= SF%d: %d frequency changes at %.0f per second, %d packets\n", sf, n, rec, PACKETS);
   Serial.flush();
   uint32_t step = (uint32_t)(getCpuFrequencyMhz() * 1e6 / rec), late = 0;
   static portMUX_TYPE mux = portMUX_INITIALIZER_UNLOCKED;
   on();
+  was = word_for(CENTRE);
   for (int p = 0; p < PACKETS; p++) {
     // Short blocks with interrupts off: a whole packet would trip the watchdog.
     uint32_t next = ESP.getCycleCount() + step;
@@ -98,7 +125,8 @@ static void chirps(int sf) {
       for (; i < end; i++) {
         if ((int32_t)(ESP.getCycleCount() - next) > 0) late++;
         while ((int32_t)(ESP.getCycleCount() - next) < 0) {}
-        low2(words[i]); // the top byte is the same across the whole chirp
+        move(was, words[i]);
+        was = words[i];
         next += step;
       }
       portEXIT_CRITICAL(&mux);
@@ -158,7 +186,7 @@ static void help() {
   Serial.printf("\nwroom_radio_test, centre 2440 MHz, attenuation %d\n"
     " t  steady tone, 5 s\n s  tone stepping 100 kHz up every second, 5 steps\n"
     " f  small steps and fast flips, 8 s\n u  compare ways to update the frequency, 9 s\n 7  chirp packets, SF7     9  chirp packets, SF9\n"
-    " m  measure frequency-change time (no tone)\n + stronger   - weaker\n", att);
+    " g  smooth byte crossings on or off\n m  measure frequency-change time (no tone)\n + stronger   - weaker\n", att);
 }
 
 void setup() {
@@ -186,6 +214,7 @@ void loop() {
     case 'u': compare(); break;
     case '7': chirps(7); break;
     case '9': chirps(9); break;
+    case 'g': smooth = !smooth; Serial.printf("smooth byte crossings %s\n", smooth ? "on" : "off"); break;
     case 'm': timing(); break;
     case '+': att = max(0, att - 8); Serial.printf("attenuation %d\n", att); break;
     case '-': att = min(120, att + 8); Serial.printf("attenuation %d\n", att); break;
