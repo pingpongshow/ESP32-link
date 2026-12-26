@@ -29,19 +29,25 @@ Between an ESP32-S3 and an original ESP32 on a bench, weakest drive, strong sign
 
 | Level | One way, no answers | Files, with answers |
 |---|---|---|
-| SF5 | 12 to 18 kbit/s | not in the link yet |
-| SF6 | 12 kbit/s | not in the link yet |
-| SF7 | 7.4 kbit/s | 4.9 to 5.7 kbit/s |
-| SF8 | 3.9 to 4.3 kbit/s | not in the link yet |
-| SF9 | 2.5 kbit/s | 1.4 to 1.5 kbit/s |
-| SF10 | 1.4 kbit/s | not in the link yet |
-| SF11 | 0.75 kbit/s | not tested, needs two S3s |
+| SF5 | 18 to 19 kbit/s | 10 to 14 kbit/s |
+| SF6 | 12 kbit/s | up to 8.9 kbit/s |
+| SF7 | 7.4 kbit/s | 5.5 kbit/s |
+| SF8 | 3.9 to 4.3 kbit/s | 2.9 kbit/s |
+| SF9 | 2.5 kbit/s | 1.3 to 1.4 kbit/s |
+| SF10 | 1.4 kbit/s | 0.6 to 0.7 kbit/s |
+| SF11 | 0.75 kbit/s | simulation only so far; needs two S3s |
 
 Each slower level hears signals about 3 dB weaker. An original ESP32 receives SF10 and
-faster; an ESP32-S3 receives them all.
+faster; an ESP32-S3 receives them all. The boards tell each other what they can receive,
+so two S3s go down to SF11 and any pair with an original ESP32 stops at SF10. Nothing
+needs setting.
 
-A short message takes about 0.3 s. Plain serial runs at 4.7 to 5.4 kbit/s one way, and
-2.7 to 5.5 kbit/s in all when both ends send at once. Details are in `PLAN.md`.
+**The channel matters.** These figures are for 2450 MHz, between Wi-Fi channels 6 and 11.
+On a channel shared with a Wi-Fi access point, files still arrived intact but at only 1.4
+to 3.5 kbit/s from the WROOM to the S3.
+
+A short message takes about 0.3 s. Plain serial carried 10.7 kbit/s in
+all with both ends sending at once (one run of 12,000 bytes each way). Details are in `PLAN.md`.
 
 The project is about distance at low power, so work goes into these chirp modes. A faster
 BPSK mode has been tried in `radio_bench` (22 to 28 kbit/s one way, short distances only)
@@ -66,11 +72,11 @@ and may be added later. `link_node` does not have it.
 ## Two boards
 
 Flash `link_node` on both, then use `linkctl` as above with the boards' ports. They
-use 2440 MHz and SF9 to SF7 at the weakest drive. `linkctl PORT channel MHZ`
+use 2450 MHz and every level both can receive, at the weakest drive. `linkctl PORT
+rate sf9` holds one level and `auto` goes back. `linkctl PORT channel MHZ`
 changes channel; set both ends alike. It worked from 2415 to 2450 MHz.
 
-- An original ESP32 can send SF11 but has no memory to receive it. Two S3s can use
-  it: build both with `NODE_FLAGS="-DSLOWEST=0"`.
+- Both boards must run the same version; this one does not talk to earlier ones.
 - `NODE_FLAGS="-DSERIAL_MODE=1"` gives plain bytes in, bytes out, with flow control.
 
 ### Flow control in serial mode
@@ -118,8 +124,8 @@ to about 0.3 dB). Payloads 60, 40 and 30 bytes.
 | 50 kHz error, not retuned | -6.2 | -12.7 | -18.2 |
 | Not retuned, with 0.2 ppm/s drift | -6.2 | -12.6 | -13.0 |
 
-The link retunes itself after the first packet. A 20 kB file at +5 dB took 34 s
-(4.7 kbps), including the start at the slowest rate.
+The link retunes itself after the first packet. A 20 kB file at +5 dB took 22 s
+(7.1 kbps), including the start at the slowest rate.
 
 ## What a radio driver must do
 

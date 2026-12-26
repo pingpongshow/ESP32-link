@@ -4,7 +4,12 @@
  * Both ends share one "current rate", because a chirp receiver only hears the
  * spreading factor it is set to. A change is proposed in a data packet and
  * agreed in its reply. After `recover_ms` without a completed exchange both
- * ends fall back to the home rate on their own, so they always meet again. */
+ * ends fall back to the home rate on their own, so they always meet again.
+ *
+ * Home is the slowest rate that both ends can receive. Every packet carries its
+ * sender's slowest, because some boards lack the memory for SF11. Until the other
+ * end is known, a board that can go below EL_MEET takes turns between its own
+ * slowest and EL_MEET, which every board can receive. */
 #ifndef EL_LINK_H
 #define EL_LINK_H
 #include <stdint.h>
@@ -14,7 +19,8 @@ extern "C" {
 
 #define EL_MSG_MAX 1024
 #define EL_QUEUE 4
-#define EL_RATES 3 /* 0 = SF11 (slowest), 1 = SF9, 2 = SF7 */
+#define EL_RATES 7 /* 0 = SF11 (slowest) to 6 = SF5 */
+#define EL_MEET 1  /* SF10: the slowest that every board can receive */
 
 /* What the link needs from a radio driver and modem. */
 typedef struct {
@@ -40,7 +46,7 @@ typedef struct {
     char peer[7];            /* empty: talk to anyone in range */
     float freq_hz;
     int slow, fast;          /* rate limits; equal = locked */
-    int home;                /* rate both ends return to */
+    int home;                /* the slowest this board can receive: 0 or EL_MEET */
     uint32_t recover_ms;
     uint32_t give_up_ms;     /* drop a message after this long */
     uint32_t turnaround_ms;  /* transmit to receive, measured in stage 2 */
@@ -66,13 +72,20 @@ typedef struct {
     uint32_t call, peer_id;
     /* shared rate */
     int rate, old_rate, proposed;
+    int peer_floor;          /* the slowest the other end can receive, -1 = not known */
+    uint32_t floor_of;       /* who said so */
+    uint32_t last_heard, t_turn; /* t_turn: when to listen at the other meeting rate */
+    int twice;               /* sending without replies to someone unknown: second copy */
+    int tx_rate;
+    int cut;                 /* longest part to send now: shorter after a loss, longer after success */
+    int bad_rate;            /* a rate that failed; step_hold applies to it and faster ones */
     uint32_t prove_by;       /* go back to old_rate if nothing heard by then */
     uint32_t last_ok, last_try;
     int fresh;               /* an exchange has completed since recovery */
     /* sending */
     el_msg q[EL_QUEUE];
     int qh, state, tries, since_ok, next_handle;
-    int off, frag, good_run, step_hold, losses;
+    int off, frag, good_run, step_hold, hold_len, losses;
     int held;                /* the other end has no room; ask again now and then */
     uint16_t next_id;
     uint32_t t_next, t_start;

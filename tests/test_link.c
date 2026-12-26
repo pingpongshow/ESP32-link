@@ -35,15 +35,20 @@ static void got(void *u, const char *from, const uint8_t *d, int n)
 }
 static void sent(void *u, int h, int ok) { end *e = u; (void)h; if (ok) e->oks++; else e->fails++; }
 
+static int floor_[2]; /* 1: this station cannot receive SF11 */
+static void station_(int k, double ppm, int serial, const char *peer0)
+{
+    el_link_cfg c; el_link_defaults(&c); c.home = floor_[k];
+    strcpy(c.call, k ? "BRAVO" : "ALPHA");
+    if (peer0) strcpy(c.peer, k ? "ALPHA" : peer0);
+    world_station(&W, k, &c, serial, ppm, to_host, &E[k]);
+}
 static void setup(uint64_t seed, double snr, double ppm0, double ppm1, int serial, const char *peer0)
 {
-    world_init(&W, seed);
+    world_init(&W, seed + (getenv("SEED") ? 1000 * (uint64_t)atoi(getenv("SEED")) : 0)); /* other random runs */
     for (int k = 0; k < 2; k++) {
-        el_link_cfg c; el_link_defaults(&c);
-        strcpy(c.call, k ? "BRAVO" : "ALPHA");
-        if (peer0) strcpy(c.peer, k ? "ALPHA" : peer0);
         E[k].s = &W.s[k]; W.s[k].snr_db = snr;
-        world_station(&W, k, &c, serial, k ? ppm1 : ppm0, to_host, &E[k]);
+        station_(k, k ? ppm1 : ppm0, serial, peer0);
         if (serial) continue;
         link_io_t io = { &E[k], rd, wr, ms };
         link_init(&E[k].l, &io);
@@ -81,7 +86,7 @@ static void s_file(void)
     show("20 kB file");
     printf("    %.1f kbps including the slow start\n", n * 500 * 8.0 / t);
     CHECK(E[1].got == n && E[0].oks == n && E[1].bytes == n * 500); clean(1);
-    CHECK(W.s[0].node.link.rate == 2);
+    CHECK(W.s[0].node.link.rate >= LINK_SF7);
 }
 static void s_weak(void)
 {
@@ -105,8 +110,8 @@ static void s_fade(void)
         double s = t < 12000 ? 5 : t < 24000 ? -40 : t < 40000 ? 5 : t < 60000 ? -8 : 5;
         if (t == 12000) show("before fade");
         if (t == 24000) { show("after 12 s of silence"); CHECK(W.s[0].node.link.rate == 0 && W.s[1].node.link.rate == 0); }
-        if (t == 40000) { show("signal back"); CHECK(W.s[0].node.link.rate == 2); }
-        if (t == 60000) { show("after 20 s at -8 dB"); CHECK(W.s[0].node.link.rate == 1); }
+        if (t == 40000) { show("signal back"); CHECK(W.s[0].node.link.rate >= LINK_SF7); }
+        if (t == 60000) { show("after 20 s at -8 dB"); CHECK(W.s[0].node.link.rate == LINK_SF9 || W.s[0].node.link.rate == LINK_SF8); }
         W.s[0].snr_db = W.s[1].snr_db = s;
         feed(0, &i, n, 400); run(1);
     }
@@ -138,10 +143,10 @@ static void s_lock(void)
     CHECK(link_set_rate(&E[0].l, 7) == LINK_ERR_VALUE && link_set_auto(&E[0].l, 2, 1) == LINK_ERR_VALUE);
     CHECK(!link_set_rate(&E[0].l, LINK_MEDIUM)); /* one end only */
     until_sent(0, 15, 300, 60000); show("locked to medium");
-    CHECK(E[0].oks == 15 && W.s[0].node.link.rate == 1 && W.s[1].node.link.rate == 1); clean(1);
-    CHECK(!link_set_auto(&E[0].l, LINK_SLOW, LINK_FAST));
+    CHECK(E[0].oks == 15 && W.s[0].node.link.rate == LINK_MEDIUM && W.s[1].node.link.rate == LINK_MEDIUM); clean(1);
+    CHECK(!link_set_auto(&E[0].l, LINK_SF11, LINK_FASTEST));
     until_sent(0, 10, 300, 60000); show("automatic again");
-    CHECK(W.s[0].node.link.rate == 2);
+    CHECK(W.s[0].node.link.rate >= LINK_SF7);
 }
 static void s_edge(void)
 {   /* around the SF7 limit: many losses, nothing corrupted, repeated or missing */
@@ -163,9 +168,9 @@ static void s_noack(void)
 {
     setup(11, 5, 0, 5, 0, 0);
     uint8_t d[200]; int n = 0;
-    for (int t = 0; t < 30000 && E[0].oks < 10; t++) { if (n < 10) { make(d, n, 100); if (link_send(&E[0].l, d, 100, 0) > 0) n++; } run(1); }
+    for (int t = 0; t < 90000 && E[0].oks < 10; t++) { if (n < 10) { make(d, n, 100); if (link_send(&E[0].l, d, 100, 0) > 0) n++; } run(1); }
     run(3000); printf("    without replies: %d of 10 arrived\n", E[1].got);
-    CHECK(E[0].oks == 10 && E[1].got == 10); clean(1);
+    CHECK(E[0].oks == 10 && E[1].got >= 9); clean(1); /* nothing is sent again, so one may go missing */
 }
 static void s_channel(void)
 {
@@ -217,11 +222,70 @@ static void s_serial_hold(void)
     printf("    %u and %u bytes in %.1f s, %d wrong\n", E[1].f.w, E[0].f.w, t / 1e3, bad);
     CHECK((int)E[1].f.w == n[0] && (int)E[0].f.w == n[1] && !bad && !W.s[0].node.link.st.failed);
 }
+static void s_mixed(void)
+{   /* A receives SF11, B does not. Neither is told about the other. */
+    for (int first = 0; first < 2; first++) for (int seed = 0; seed < 4; seed++) {
+        memset(E, 0, sizeof E); floor_[0] = 0; floor_[1] = 1;
+        setup((uint64_t)(20 + seed), -14.5, 9, -5, 0, 0);
+        run(1700 * seed); /* A is at a different point of its search each time */
+        int t = until_sent(first, 1, 12, 40000), u = until_sent(!first, 3, 60, 60000);
+        printf("    %s calls: first message %.1f s, three back %.1f s, rate %d\n", first ? "B" : "A", t / 1e3, u / 1e3, W.s[0].node.link.rate);
+        CHECK(E[first].oks == 1 && E[!first].oks == 3 && E[!first].got == 1 && E[first].got == 3);
+        CHECK(W.s[0].node.link.rate == LINK_SF10 && !W.s[1].too_slow && !W.s[0].too_slow); clean(0); clean(1);
+    }
+    CHECK(link_set_rate(&E[0].l, LINK_SF11) == 0); /* more than B can do: SF10 it is */
+    int ok = E[0].oks; until_sent(0, 2, 20, 30000); CHECK(E[0].oks == ok + 2 && !W.s[1].too_slow);
+    CHECK(link_set_rate(&E[1].l, LINK_SF11) == LINK_ERR_VALUE);
+    link_status_t s; CHECK(!link_get_status(&E[0].l, &s) && s.slowest == LINK_SF10);
+    W.s[0].snr_db = W.s[1].snr_db = 8; CHECK(!link_set_auto(&E[0].l, LINK_SF11, LINK_SF5));
+    until_sent(0, 30, 400, 60000); show("mixed, 8 dB"); CHECK(W.s[0].node.link.rate == LINK_SF5 && !W.s[1].too_slow);
+}
+static void s_mixed_noack(void)
+{
+    for (int from = 0; from < 2; from++) {
+        memset(E, 0, sizeof E); floor_[0] = 0; floor_[1] = 1;
+        setup(30, 5, 0, 5, 0, 0);
+        uint8_t d[200]; int n = 0;
+        for (int t = 0; t < 60000 && E[from].oks < 10; t++) { if (n < 10) { make(d, n, 60); if (link_send(&E[from].l, d, 60, 0) > 0) n++; } run(1); }
+        run(3000); printf("    without replies, %s to %s: %d of 10 arrived\n", from ? "B" : "A", from ? "A" : "B", E[!from].got);
+        CHECK(E[from].oks == 10 && E[!from].got >= 9 && !W.s[1].too_slow); clean(0); clean(1);
+    }
+}
+static void s_restart(void)
+{   /* both receive SF11 and need it */
+    setup(31, -18, 9, -5, 0, 0);
+    until_sent(0, 2, 30, 40000); CHECK(E[0].oks == 2 && W.s[0].node.link.rate == LINK_SF11);
+    station_(1, -5, 0, 0); link_io_t io = { &E[1], rd, wr, ms }; link_init(&E[1].l, &io); link_on_receive(&E[1].l, got, &E[1]);
+    int t = until_sent(0, 2, 30, 40000); printf("    after B restarted: %.1f s for two messages\n", t / 1e3);
+    CHECK(E[0].oks == 4);
+}
+static void s_swap(void)
+{   /* a board without SF11 is replaced by one with it, on a link too weak for SF10 */
+    floor_[1] = 1; setup(32, 0, 9, -5, 0, 0);
+    until_sent(0, 1, 30, 20000); CHECK(E[0].oks == 1);
+    floor_[1] = 0; station_(1, -5, 0, 0); link_io_t io = { &E[1], rd, wr, ms }; link_init(&E[1].l, &io); link_on_receive(&E[1].l, got, &E[1]);
+    W.s[0].snr_db = W.s[1].snr_db = -18;
+    int t = until_sent(0, 2, 30, 150000); show("other board swapped, -18 dB");
+    printf("    %.0f s\n", t / 1e3); link_status_t s;
+    CHECK(E[0].oks == 3 && !link_get_status(&E[0].l, &s) && s.slowest == LINK_SF11);
+}
+static void s_bursts(void)
+{   /* strong signal, but long SF5 packets mostly fail one way, as between the two boards */
+    setup(33, 9, 9, -5, 0, 0);
+    double h = getenv("BURSTS") ? atof(getenv("BURSTS")) : 12;
+    W.s[1].bursts_hz = h; W.s[1].burst_us = 500;
+    int fit = until_sent(0, 60, 500, 60000); show("bursts at B, A sends 30 kB");
+    int t = until_sent(1, 60, 500, 60000); show("then B sends 30 kB");
+    printf("    %.1f and %.1f kbit/s\n", 240e3 / fit, 240e3 / t);
+    CHECK(E[0].oks == 60 && E[1].oks == 60 && W.s[0].node.link.st.recoveries < 3); clean(0); clean(1);
+}
 static const struct { const char *n; void (*f)(void); } S[] = {
     { "hello", s_hello }, { "file", s_file }, { "weak", s_weak }, { "offset", s_offset }, { "fade", s_fade },
     { "oneway-fade", s_oneway_fade }, { "both", s_both }, { "lock", s_lock }, { "edge", s_edge },
     { "giveup", s_giveup }, { "noack", s_noack }, { "channel", s_channel }, { "serial", s_serial },
-    { "serial-hold", s_serial_hold } };
+    { "serial-hold", s_serial_hold }, { "mixed", s_mixed }, { "mixed-noack", s_mixed_noack },
+    { "restart", s_restart }, { "swap", s_swap },
+    { "bursts", s_bursts } };
 #define NS ((int)(sizeof S / sizeof S[0]))
 
 int main(int ac, char **av)

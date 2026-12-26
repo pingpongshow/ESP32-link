@@ -139,7 +139,7 @@ static float near_bin(const el_rx *r, int down, int bin)
 
 static void restart(el_rx *r)
 {
-    r->state = SEARCH; r->steps = 0;
+    r->state = SEARCH; r->steps = r->fresh = 0;
     memset(r->acc, 0, sizeof(float) * 2 * (size_t)r->n);
 }
 
@@ -184,7 +184,7 @@ static void search(el_rx *r)
     take(r, r->pos, 0);
     for (int k = 0; k < n; k++) r->x[k] = mulc(r->x[k], r->ref[k]);
     fft(r, r->x);
-    half_bins(r, r->acc, 0.75f);
+    float all = half_bins(r, r->acc, 0.75f) * (float)n;
     for (int k = 0; k < 2 * n; k++) if (r->acc[k] > top) { top = r->acc[k]; b = k; }
     if (r->steps < 40) r->steps++;
     for (int k = 0; k < n; k++) mean += r->acc[2 * k];
@@ -194,6 +194,14 @@ static void search(el_rx *r)
     /* A short average is noisy, so ask for more of it: about one false alarm
      * per 100,000 symbols at any length. */
     if (r->steps < 3 || top < (5.2f + 10.f * powf(0.75f, (float)r->steps)) * mean) return;
+    /* A strong packet shows up even when it fills only a sliver of this window, but
+     * its place cannot be measured from that. If the peak is new, look once more. */
+    if (!r->fresh) {
+        el_cf u = r->x[b / 2], w = r->x[(b / 2 + 1) & (n - 1)], d = { u.re - w.re, u.im - w.im };
+        float now = b & 1 ? 0.5f * e2(d) : e2(u);
+        if (now * (float)n / (all + 1e-9f) > 0.7f * top) { r->fresh = 1; return; }
+    }
+    r->fresh = 0;
     r->n_detect++;
     r->pos += (n - 0.5 * b) * sp; /* put the upchirp peak at bin 0 */
     r->state = SYNC; r->steps = 0; r->best = 0; r->seen = 0; r->quiet = 0;
@@ -205,14 +213,17 @@ static void sync(el_rx *r)
     int n = r->n, b = 0;
     float top = 0;
     float e = take(r, r->pos, 0);
-    /* Upchirps should still be at bin 0. The sync symbols are not, hence the 5. */
-    r->quiet = e2(one_bin(r, 0, 0)) < 3 * e ? r->quiet + 1 : 0;
+    /* Upchirps should still be at bin 0, or one to the side. The sync symbols are
+     * not, hence the 5. */
+    r->quiet = e2(one_bin(r, 0, 0)) < 3 * e && near_bin(r, 0, 0) < 4 * e ? r->quiet + 1 : 0;
     for (int k = 0; k < n; k++) r->x[k] = mul(r->x[k], r->ref[k]);
     fft(r, r->x);
     half_bins(r, r->acc, 1.f); /* previous window plus this one */
     for (int k = 0; k < 2 * n; k++) if (r->acc[k] > top) { top = r->acc[k]; b = k; }
     double sp = step_of(r, 0);
-    if (r->steps && top > DOWN_MIN && top > r->best) {
+    /* At SF5 a perfect peak is only 64, and much less from a sender far off frequency. */
+    float down_min = 0.4f * (float)n < DOWN_MIN ? 0.4f * (float)n : DOWN_MIN;
+    if (r->steps && top > down_min && top > r->best) {
         r->best = top; r->best_bin = b; r->best_pos = r->pos - n * sp; r->seen = 1;
     } else if (r->seen) { r->state = LOCK; return; }
     memset(r->acc, 0, sizeof(float) * 2 * (size_t)n);

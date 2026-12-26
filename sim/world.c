@@ -19,6 +19,7 @@ static void r_listen(void *c, int sf, float f, float trim)
 {
     station *s = c;
     s->freq = f; s->trim = trim;
+    if (sf > s->sf_max) s->too_slow++;
     el_rx_set_trim(&s->rx, trim); el_rx_set_sf(&s->rx, sf); s->sf = sf;
 }
 static int r_busy(void *c) { station *s = c; return s->turn > 0 || el_rx_busy(&s->rx); }
@@ -35,6 +36,7 @@ void world_station(world *w, int id, const el_link_cfg *c, int serial, double pp
     s->w = w; s->id = id; s->ppm = ppm;
     rxsim_init(&s->fe);
     el_modem_cfg m; el_modem_default(&m); m.fc_hz = c->freq_hz;
+    s->sf_max = el_rate_sf(c->home); s->too_slow = 0;
     el_rx_init(&s->rx, &m, 11, r_got, s);
     el_radio r = { s, r_send, r_listen, r_busy, r_air };
     el_node_init(&s->node, serial, c, &r, wr, ctx, (uint32_t)(rng_u(&w->r) * 4e9), w->ms);
@@ -59,6 +61,10 @@ void world_step(world *w)
                 if (was && o->sending == 1 && !txsim_next(&o->ts, &o->tx, &w->r, &i[j], &q[j])) o->sending = 2;
                 if (!hear) continue;
                 if (!same) i[j] = q[j] = 0;
+                if (s->bursts_hz > 0) {
+                    if (!s->burst && rng_u(&w->r) < s->bursts_hz / CH_FS) s->burst = (int)s->burst_us;
+                    if (s->burst) { s->burst--; i[j] += 4 * rng_gauss(&w->r); q[j] += 4 * rng_gauss(&w->r); }
+                }
                 i[j] = amp * i[j] + sg * rng_gauss(&w->r); q[j] = amp * q[j] + sg * rng_gauss(&w->r);
             }
             if (hear) b[n] = rxsim_next(&s->fe, i, q);

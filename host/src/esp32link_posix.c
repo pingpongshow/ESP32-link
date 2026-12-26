@@ -57,6 +57,8 @@ link_t *link_open(const char *name)
         t.c_cflag |= CLOCAL | CREAD;
         cfsetspeed(&t, B115200);
         tcsetattr(p->fd, TCSANOW, &t);
+        /* Apple's CP2102 driver sometimes replays 128 KB of old data after a quick reopen. */
+        tcflush(p->fd, TCIOFLUSH);
     }
     link_io_t io = { p, rd, wr, ms };
     link_init(&p->l, &io);

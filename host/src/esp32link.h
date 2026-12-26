@@ -15,7 +15,10 @@ extern "C" {
 #endif
 
 #define LINK_MSG_MAX 1024
-enum { LINK_SLOW = 0, LINK_MEDIUM = 1, LINK_FAST = 2 }; /* about 1, 3 and 9 kbps */
+/* Slowest and longest reach first. An original ESP32 cannot receive SF11; a link to one
+ * stops at SF10 by itself. */
+enum { LINK_SF11, LINK_SF10, LINK_SF9, LINK_SF8, LINK_SF7, LINK_SF6, LINK_SF5,
+       LINK_SLOW = LINK_SF11, LINK_MEDIUM = LINK_SF9, LINK_FAST = LINK_SF7, LINK_FASTEST = LINK_SF5 };
 enum { LINK_ERR_FULL = -1, LINK_ERR_SIZE = -2, LINK_ERR_TIMEOUT = -3, LINK_ERR_IO = -4, LINK_ERR_VALUE = -5 };
 
 typedef struct {

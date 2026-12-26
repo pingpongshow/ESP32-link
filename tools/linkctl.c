@@ -84,24 +84,29 @@ static int send_file(link_t *l, const char *path)
     return 0;
 }
 
+static int level(const char *s) /* sf11 to sf5, or slow, medium, fast */
+{
+    int n = !strncmp(s, "sf", 2) || !strncmp(s, "SF", 2) ? atoi(s + 2) : 0;
+    if (n >= 5 && n <= 11) return 11 - n;
+    return !strcmp(s, "slow") ? LINK_SLOW : !strcmp(s, "medium") ? LINK_MEDIUM : !strcmp(s, "fast") ? LINK_FAST : 99;
+}
+
 int main(int ac, char **av)
 {
     if (ac < 3) {
         fprintf(stderr, "usage: linkctl PORT command\n"
             "  status | send TEXT | listen | chat\n  sendfile FILE | recvfile [FOLDER]\n"
-            "  rate slow|medium|fast | auto [SLOWEST FASTEST] | channel MHZ\n");
+            "  rate LEVEL | auto [SLOWEST FASTEST] | channel MHZ\n  levels: sf11 (slowest, longest reach) sf10 sf9 sf8 sf7 sf6 sf5\n");
         return 2;
     }
     link_t *l = link_open(av[1]); const char *c = av[2]; int r = 0;
     if (!l) { fprintf(stderr, "%s: %s\n", av[1], strerror(errno)); return 1; }
     link_on_sent(l, on_sent, 0); link_on_receive(l, on_text, 0);
-    static const char *const R[] = { "slow", "medium", "fast" };
-    #define RATE(s) (!strcmp(s, "slow") ? 0 : !strcmp(s, "medium") ? 1 : !strcmp(s, "fast") ? 2 : 99)
     if (!strcmp(c, "status")) {
         link_status_t s; r = link_get_status(l, &s);
-        if (!r) printf("%s, rate %s (limits %s to %s), %d queued\nother end %s: heard at %.1f dB, hears us at %.1f dB, offset %.1f kHz\n"
+        if (!r) printf("%s, rate SF%d (limits SF%d to SF%d), %d queued\nother end %s: heard at %.1f dB, hears us at %.1f dB, offset %.1f kHz\n"
                        "packets sent %u, received %u, resent %u; messages failed %u; recoveries %u\n",
-                       s.connected ? "connected" : "no contact", R[s.rate % 3], R[s.slowest % 3], R[s.fastest % 3], s.queued,
+                       s.connected ? "connected" : "no contact", 11 - s.rate, 11 - s.slowest, 11 - s.fastest, s.queued,
                        s.peer[0] ? s.peer : "-", s.snr_db, s.peer_snr_db, s.offset_hz / 1e3, s.sent, s.received, s.resends, s.failed, s.recoveries);
     } else if (!strcmp(c, "send") && ac > 3) {
         r = link_send(l, av[3], (int)strlen(av[3]), 1);
@@ -119,8 +124,8 @@ int main(int ac, char **av)
         r = l->dead ? LINK_ERR_IO : 0;
     } else if (!strcmp(c, "sendfile") && ac > 3) return send_file(l, av[3]);
     else if (!strcmp(c, "recvfile")) { if (ac > 3) dir = av[3]; link_on_receive(l, on_file, 0); while (!done && !l->dead) idle(l); return failed || !done; }
-    else if (!strcmp(c, "rate") && ac > 3) r = link_set_rate(l, RATE(av[3]));
-    else if (!strcmp(c, "auto")) r = ac > 4 ? link_set_auto(l, RATE(av[3]), RATE(av[4])) : link_set_auto(l, 0, 2);
+    else if (!strcmp(c, "rate") && ac > 3) r = link_set_rate(l, level(av[3]));
+    else if (!strcmp(c, "auto")) r = ac > 4 ? link_set_auto(l, level(av[3]), level(av[4])) : link_set_auto(l, LINK_SF11, LINK_SF5);
     else if (!strcmp(c, "channel") && ac > 3) r = link_set_channel(l, (uint32_t)(atof(av[3]) * 1e6 + 0.5));
     else { fprintf(stderr, "unknown command\n"); return 2; }
     if (r < 0) { fprintf(stderr, "%s\n", why(r)); return 1; }

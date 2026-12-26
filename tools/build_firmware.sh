@@ -1,7 +1,7 @@
 #!/bin/sh
 # Compiles the ESP32 sketches with arduino-cli. Output goes to build-fw/.
 #   tools/build_firmware.sh [esp32|esp32s3]     default: both
-# link_node options:  NODE_FLAGS="-DSERIAL_MODE=1"   "-DSLOWEST=0" (two ESP32-S3s only)
+# link_node options:  NODE_FLAGS="-DSERIAL_MODE=1"
 set -eu
 cd "$(dirname "$0")/.."
 for chip in ${1:-esp32 esp32s3}; do

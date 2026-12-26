@@ -7,7 +7,10 @@ typedef struct world world;
 typedef struct {
     world *w;
     int id, sf, sending, turn;  /* turn: ms left switching */
+    int sf_max, too_slow;       /* cannot receive above sf_max; times it was asked to */
     double ppm, snr_db;         /* snr_db: how well this station hears the other */
+    double bursts_hz, burst_us; /* interference, four times the signal */
+    int burst;                  /* samples left of one */
     float freq, trim;
     el_tx tx; txsim ts; rxsim fe; el_rx rx;
     el_node node;

@@ -90,7 +90,7 @@ typedef struct {
     float acc[2 * EL_N_MAX];
     /* sync */
     double pos;
-    int steps, seen, quiet;
+    int steps, seen, quiet, fresh;
     float best;
     double best_pos;
     int best_bin;

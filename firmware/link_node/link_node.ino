@@ -4,10 +4,12 @@
 #include "src/radio/el_radio_hw.h"
 #include "src/node/el_node.h"
 
-// 0 = SF11, 1 = SF9, 2 = SF7. Both ends must agree. An original ESP32 has no
-// memory to receive SF11; use 0 only between two ESP32-S3s.
-#ifndef SLOWEST
-#define SLOWEST 1
+// The slowest level this board can receive. An original ESP32 lacks the memory for SF11.
+// Boards tell each other, so the two kinds mix freely.
+#if EL_SF_MAX >= 11
+#define SLOWEST 0
+#else
+#define SLOWEST EL_MEET
 #endif
 #ifndef SERIAL_MODE
 #define SERIAL_MODE 0 // 1: plain bytes in, bytes out; see port.h for flow control
