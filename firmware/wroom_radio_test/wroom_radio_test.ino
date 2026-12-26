@@ -1,6 +1,5 @@
-// EXPERIMENT: can the original ESP32 (WROOM-32) transmit chirps? The steady tone
-// works (2026-12-26, received by firmware/s3_tone_meter); steps and chirps are
-// untested. It drives the chip's factory-calibration tone generator and steers
+// EXPERIMENT: can the original ESP32 (WROOM-32) transmit chirps? Yes, at SF7 and
+// SF9 across a bench (2026-12-26, received by firmware/s3_tone_meter). It drives the chip's factory-calibration tone generator and steers
 // the synthesiser under it. These are undocumented functions, found by reading
 // libphy.a and the chip's ROM; both ROM revisions have identical code.
 // Works only with the Arduino ESP32 2.0.x core it was read from.
@@ -40,6 +39,13 @@ static inline void IRAM_ATTR set_word(uint32_t w) {
   rom_write_rfpll_sdm(b);
 }
 
+// Ways to update the frequency while a tone is on. Synthesiser registers: 3, 4, 5
+// are the frequency word, high to low; 0 is what rom_write_rfpll_sdm sets to 7
+// before and 23 after.
+static inline void IRAM_ATTR reg(int r, int v) { rom_chip_i2c_writeReg(99, 0, r, v); }
+static inline void IRAM_ATTR low1(uint32_t w) { reg(5, w & 255); }
+static inline void IRAM_ATTR low2(uint32_t w) { reg(4, w >> 8 & 255); reg(5, w & 255); }
+
 static void on() {
   txcal_debuge_mode(0);
   set_word(word_for(CENTRE));
@@ -67,22 +73,23 @@ static void timing() {
   Serial.printf("frequency change: %.1f us on average (%.1f to %.1f)\n", write_us, lo / mhz, hi / mhz);
 }
 
+static const int PACKETS = 15, GAP_MS = 20;
 static void chirps(int sf) {
   static const char msg[] = "ESP32-LINK TEST";
   el_modem_cfg c;
   el_modem_default(&c);
-  double rec = 1e6 / ceil(write_us + 3); // changes per second we can keep up
-  if (rec > 40000) rec = 40000;
+  double rec = 100000; // changes per second; two byte writes take 4 us
   el_fm fm = { rec, SDM_STEP_HZ, 0 };
   el_tx_start(&tx, &c, sf, (const uint8_t *)msg, sizeof msg - 1);
   int n = 0;
   while (!el_tx_done(&tx) && n < MAX_WORDS) words[n++] = word_for(CENTRE + el_fm_next(&fm, &tx));
   if (!el_tx_done(&tx)) { Serial.println("packet too long"); return; }
-  Serial.printf("SF%d: %d frequency changes at %.0f per second, 10 packets\n", sf, n, rec);
+  Serial.printf("= SF%d: %d frequency changes at %.0f per second, %d packets\n", sf, n, rec, PACKETS);
+  Serial.flush();
   uint32_t step = (uint32_t)(getCpuFrequencyMhz() * 1e6 / rec), late = 0;
   static portMUX_TYPE mux = portMUX_INITIALIZER_UNLOCKED;
   on();
-  for (int p = 0; p < 10; p++) {
+  for (int p = 0; p < PACKETS; p++) {
     // Short blocks with interrupts off: a whole packet would trip the watchdog.
     uint32_t next = ESP.getCycleCount() + step;
     for (int i = 0; i < n;) {
@@ -91,15 +98,15 @@ static void chirps(int sf) {
       for (; i < end; i++) {
         if ((int32_t)(ESP.getCycleCount() - next) > 0) late++;
         while ((int32_t)(ESP.getCycleCount() - next) < 0) {}
-        set_word(words[i]);
+        low2(words[i]); // the top byte is the same across the whole chirp
         next += step;
       }
       portEXIT_CRITICAL(&mux);
     }
-    delay(100);
+    delay(GAP_MS); // the tone stays on, at the last frequency
   }
   off();
-  Serial.printf("late changes: %u of %d (should be 0)\n", late, n * 10);
+  Serial.printf("late changes: %u of %d (should be 0)\n", late, n * PACKETS);
 }
 
 // Small steps, for checking with s3_tone_meter. The frequency word is written a
@@ -121,12 +128,6 @@ static void steps() {
   off();
 }
 
-// Ways to update the frequency while a tone is on. Synthesiser registers: 3, 4, 5
-// are the frequency word, high to low; 0 is what rom_write_rfpll_sdm sets to 7
-// before and 23 after.
-static inline void IRAM_ATTR reg(int r, int v) { rom_chip_i2c_writeReg(99, 0, r, v); }
-static inline void IRAM_ATTR low1(uint32_t w) { reg(5, w & 255); }
-static inline void IRAM_ATTR low2(uint32_t w) { reg(4, w >> 8 & 255); reg(5, w & 255); }
 static void repeat(const char *name, void (*f)()) {
   Serial.printf("= %s\n", name);
   Serial.flush();

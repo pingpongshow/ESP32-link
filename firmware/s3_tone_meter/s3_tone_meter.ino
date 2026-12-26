@@ -73,6 +73,51 @@ static float capture() { // returns the longest single step, us
   return (float)worst / getCpuFrequencyMhz();
 }
 
+// Records raw samples and sends them to the computer as 16-bit I, Q pairs.
+// Command: C<samples>,<CPU cycles apart>,<average>,<settle cycles>
+static void record(int n, uint32_t step, int avg, uint32_t settle) {
+  static const int BLOCK = 4096;
+  int16_t *b[16] = {};
+  n = constrain(n, 1, 16 * BLOCK);
+  int blocks = (n + BLOCK - 1) / BLOCK;
+  for (int i = 0; i < blocks; i++)
+    if (!(b[i] = (int16_t *)malloc(BLOCK * 4))) { blocks = i; n = i * BLOCK; }
+  static portMUX_TYPE mux = portMUX_INITIALIZER_UNLOCKED;
+  int late = 0, failed = 0;
+  IQ_SETUP = (IQ_SETUP & 0xf3ffffff) | 0x04000000;
+  uint32_t idle = ((IQ_CTRL & 0xffe7ffff) | 0x00100000);
+  idle = (idle & 0xfffe0000) | (uint32_t)avg << 2;
+  portENTER_CRITICAL(&mux); // must stay under the 300 ms interrupt watchdog
+  uint32_t next = ESP.getCycleCount() + step;
+  for (int k = 0; k < n; k++) {
+    if ((int32_t)(ESP.getCycleCount() - next) > 48) late++;
+    while ((int32_t)(ESP.getCycleCount() - next) < 0) {}
+    IQ_CTRL = idle | 1;
+    uint32_t t = ESP.getCycleCount();
+    while (ESP.getCycleCount() - t < settle) {}
+    IQ_CTRL = idle | 3;
+    t = ESP.getCycleCount();
+    while (!(IQ_DONE & 0x00010000)) if (ESP.getCycleCount() - t > 12000) { failed++; break; }
+    int16_t *p = b[k / BLOCK] + k % BLOCK * 2;
+    p[0] = constrain(SUM_I / (avg + 1) >> 1, -32768, 32767);
+    p[1] = constrain(SUM_Q / (avg + 1) >> 1, -32768, 32767);
+    IQ_CTRL = idle | 1;
+    IQ_CTRL = idle;
+    next += step;
+  }
+  portEXIT_CRITICAL(&mux);
+  Serial.printf("# capture %d late %d failed %d\n", n, late, failed);
+  for (int i = 0; i < blocks; i++) {
+    uint8_t *p = (uint8_t *)b[i];
+    int left = min(BLOCK, n - i * BLOCK) * 4;
+    for (uint32_t t = millis(); left > 0 && millis() - t < 3000;) {
+      int w = Serial.write(p, min(left, 256));
+      p += w; left -= w;
+    }
+    free(b[i]);
+  }
+}
+
 static void fft() {
   for (int i = 1, j = 0; i < N; i++) {
     int b = N >> 1;
@@ -148,6 +193,10 @@ void loop() {
   while (Serial.available()) {
     int c = Serial.read();
     if (c == 'T') { fixed_tune = Serial.parseInt(); Serial.printf("# tuning %d\n", fixed_tune); }
+    else if (c == 'C') {
+      int n = Serial.parseInt(), step = Serial.parseInt(), avg = Serial.parseInt(), settle = Serial.parseInt();
+      record(n, step, avg, settle);
+    }
     else if (c == 'x') running = !running;
     else if (c == 'r') raw_once = true;
     else if (c == 'a') { gain = -1; phy_force_rx_gain(0, 0); Serial.println("# gain automatic"); }
