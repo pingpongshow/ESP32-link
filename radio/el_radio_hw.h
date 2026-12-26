@@ -65,7 +65,7 @@ void rom_write_rfpll_sdm(const uint8_t b[3]);
  * about half of that at SF10, so keep more than that. */
 #define R_BLOCK 8192
 #if EL_SF_MAX > 10
-#define R_BLOCKS 6 /* 196 ms */
+#define R_BLOCKS 5 /* 163 ms */
 #else
 #define R_BLOCKS 3 /* 98 ms */
 #endif
@@ -82,6 +82,7 @@ static struct {
     int gain, gain_min, gain_max, gain_hold, att, sf;
     volatile int32_t level;      /* smoothed |I| + |Q|, clipping starts near 16000 */
     float write_us;
+    double tx_hz;
 } R;
 
 static inline void IRAM_ATTR sdm_reg(int r, uint32_t v)
@@ -204,15 +205,15 @@ static int radio_sending(void) { return R.cmd == 1 || R.sent; }
 static void radio_listen(int sf, float offset_hz)
 {
     uint32_t w = word_of(RADIO_MHZ * 1e6 + offset_hz);
-    if (sf != R.sf) { R.sf = sf; el_rx_set_sf(R.rx, sf); }
-    if (w != R.rx_word) { R.rx_word = w; if (!radio_sending()) R.cmd = 2; }
+    if (sf != R.sf || w != R.rx_word) { R.sf = sf; el_rx_set_sf(R.rx, sf); }
+    if (w != R.word || w != R.rx_word) { R.rx_word = w; if (!radio_sending()) R.cmd = 2; }
 }
 static int radio_send(int sf, const uint8_t *d, int len)
 {
     if (radio_sending()) return -1;
     while (R.cmd) {}
     if (el_tx_start(&R.tx, &R.rx->cfg, sf, d, len)) return -2;
-    el_chirp_start(&R.chirp, &R.tx, RADIO_MHZ * 1e6, R.write_us);
+    el_chirp_start(&R.chirp, &R.tx, R.tx_hz, R.write_us);
     R.cmd = 1;
     return 0;
 }
@@ -232,7 +233,7 @@ static void radio_core0(void *)
         int busy = el_rx_busy(R.rx), g = R.gain;
         if (lv > 3000) loud = now;
         if (!R.gain_hold && !radio_sending() && now - moved > 1) {
-            if (lv > 7000 && R.rx->nsym == 0 && g > R.gain_min) g -= lv > 11000 ? 16 : 8;
+            if (lv > 7000 && R.rx->state < 3 /* no packet data yet */ && g > R.gain_min) g -= lv > 11000 ? 16 : 8;
             else if (!busy && now - loud > 10000 && g < R.gain_max) { g += 8; loud = now; }
             if (g < R.gain_min) g = R.gain_min;
             if (g != R.gain) { R.gain = g; moved = now; rom_rx_gain_force(1, g); }
@@ -262,7 +263,7 @@ static const char *radio_begin(int sf)
 #if CONFIG_IDF_TARGET_ESP32S3
     phy_set_freq(RADIO_MHZ, 0);
 #endif
-    R.gain_min = 40; R.gain_max = R.gain = 72; R.att = RADIO_WEAKEST; R.level = 100; R.sf = sf;
+    R.gain_min = 40; R.gain_max = R.gain = 72; R.att = RADIO_WEAKEST; R.level = 100; R.sf = sf; R.tx_hz = RADIO_MHZ * 1e6;
     rom_rx_gain_force(1, R.gain);
     R.rx_word = word_of(RADIO_MHZ * 1e6);
     rom_chip_i2c_writeReg(99, SDM_HOST, 5, R.rx_word & 255); /* opens the bus to this block */
@@ -273,8 +274,9 @@ static const char *radio_begin(int sf)
     el_modem_cfg c;
     el_modem_default(&c);
     el_rx_init(R.rx, &c, sf, radio_got, NULL);
-    xTaskCreatePinnedToCore(radio_core0, "modem", 8192, NULL, 1, NULL, 0);
-    xTaskCreatePinnedToCore(radio_core1, "radio", 4096, NULL, 20, NULL, 1);
+    static TaskHandle_t t1;
+    if (xTaskCreatePinnedToCore(radio_core1, "radio", 3072, NULL, 20, &t1, 1) != pdPASS) return "not enough memory";
+    if (xTaskCreatePinnedToCore(radio_core0, "modem", 6144, NULL, 1, NULL, 0) != pdPASS) { vTaskDelete(t1); return "not enough memory"; }
     return NULL;
 }
 #endif

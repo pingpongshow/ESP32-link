@@ -41,12 +41,16 @@ void app_poll(uint32_t now) {
     R.busy = 0;
   }
 }
-void setup() {
+// Interrupts run on the core that sets them up, and core 1 is busy with the radio
+// for 100 ms at a time. So set everything up from core 0.
+static void start(void *) {
   Serial.setTxBufferSize(1024); // a full buffer would stop the receiver
   Serial.begin(115200);
   delay(1000);
   const char *e = radio_begin(7);
   if (e) Serial.println(e);
   else Serial.printf("radio_bench ready on %s, receives up to SF%d, byte write %.2f us, free memory %u\n", ESP.getChipModel(), EL_SF_MAX, R.write_us, ESP.getFreeHeap());
+  vTaskDelete(NULL);
 }
+void setup() { xTaskCreatePinnedToCore(start, "start", 8192, NULL, 2, NULL, 0); }
 void loop() { delay(1000); }
