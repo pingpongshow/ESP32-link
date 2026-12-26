@@ -1,0 +1,52 @@
+// EXPERIMENT: sends and receives packets on an ESP32 or ESP32-S3, for testing the
+// radio driver between two boards. Built by tools/build_firmware.sh.
+// Sends nothing until told to, and always at the weakest drive.
+//   R<sf>          listen at this rate       Z  zero the counters
+//   M<n>           which of the first n packets are missing
+//   P<sf>,<n>,<len>  send n packets          G<gain>  hold this gain, 0 = automatic
+#include "src/radio/el_radio_hw.h"
+static int todo, plen = 16, psf, count_; static uint32_t good, wrong, gap, said;
+static uint32_t seen[4];
+static float snr_sum, cfo;
+void app_packet(const uint8_t *d, int len, const el_rx_info *i) {
+  bool ok = len > 1;
+  for (int k = 2; k < len; k++) if (d[k] != (uint8_t)(d[0] * 7 + k * 31)) ok = false;
+  if (ok) { good++; if (d[0] < 128) seen[d[0] / 32] |= 1u << (d[0] % 32); }
+  if (ok) ; else if (!wrong++) {
+    Serial.printf("first wrong, %d bytes:", len);
+    for (int k = 0; k < len; k++) Serial.printf(" %02x", d[k]);
+    Serial.println();
+  }
+  snr_sum += i->snr_db; cfo = i->cfo_hz;
+}
+void app_sent(void) { gap = millis(); if (!todo) Serial.printf("sent all, late %u, to send %u us, to receive %u us\n", R.tx_late, R.to_tx_us, R.to_rx_us); }
+void app_poll(uint32_t now) {
+  int c = Serial.read();
+  if (c == 'R') { int sf = Serial.parseInt(); radio_listen(sf, 0); Serial.printf("listening SF%d\n", R.sf); }
+  if (c == 'P') { psf = Serial.parseInt(); todo = Serial.parseInt(); plen = Serial.parseInt(); plen = constrain(plen, 2, 255); count_ = 0; R.tx_late = 0; Serial.printf("sending %d of %d bytes at SF%d\n", todo, plen, psf); }
+  if (c == 'G') { int g = Serial.parseInt(); R.gain_hold = g > 0; if (g) { R.gain = g; rom_rx_gain_force(1, g); } Serial.printf("gain %d\n", g); }
+  if (c == 'M') { Serial.print("missing:"); int top = Serial.parseInt(); for (int k = 0; k < top; k++) if (!(seen[k / 32] >> (k % 32) & 1)) Serial.printf(" %d", k); Serial.println(); }
+  if (c == 'R' || c == 'Z') memset(seen, 0, sizeof seen);
+  if (c == 'R' || c == 'Z' || c == 'G') { good = wrong = 0; snr_sum = 0; R.late = R.worst = R.failed = R.lost = 0; R.rx->n_detect = R.rx->n_lock = R.rx->n_header = R.rx->n_ok = R.rx->n_crc = 0; }
+  if (todo && !radio_sending() && now - gap > 20) {
+    uint8_t b[255]; b[0] = count_++; b[1] = 0;
+    for (int k = 2; k < plen; k++) b[k] = (uint8_t)(b[0] * 7 + k * 31);
+    int r = radio_send(psf, b, plen);
+    if (r) { Serial.printf("cannot send: %d\n", r); todo = 0; } else todo--;
+  }
+  if (now - said >= 1000) {
+    said = now;
+    Serial.printf("status good %u wrong %u badsum %u lock %u detect %u snr %.1f error %.1f kHz lost %u late %u worst %.0f us failed %u busy %u%% level %d gain %d\n",
+      good, wrong, R.rx->n_crc, R.rx->n_lock, R.rx->n_detect, good + wrong ? snr_sum / (good + wrong) : 0, cfo / 1000, R.lost, R.late, R.worst / 240.0, R.failed, R.busy / 10000, R.level, R.gain);
+    R.busy = 0;
+  }
+}
+void setup() {
+  Serial.setTxBufferSize(1024); // a full buffer would stop the receiver
+  Serial.begin(115200);
+  delay(1000);
+  const char *e = radio_begin(7);
+  if (e) Serial.println(e);
+  else Serial.printf("radio_bench ready on %s, receives up to SF%d, byte write %.2f us, free memory %u\n", ESP.getChipModel(), EL_SF_MAX, R.write_us, ESP.getFreeHeap());
+}
+void loop() { delay(1000); }

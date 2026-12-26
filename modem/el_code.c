@@ -70,7 +70,7 @@ int el_payload_syms(int sf, int len)
 
 void el_header_syms(int sf, int len, uint16_t *out)
 {
-    uint8_t cw[EL_SF_MAX], h[2] = { (uint8_t)len, 1 }; /* 1: format version */
+    uint8_t cw[EL_TX_SF_MAX], h[2] = { (uint8_t)len, 1 }; /* 1: format version */
     uint8_t hc = crc8(h, 2);
     int hn[5] = { h[0] & 15, h[0] >> 4, h[1] & 15, hc & 15, hc >> 4 };
     for (int i = 0; i < sf; i++) cw[i] = ham8(i < 5 ? hn[i] : 0x5);
@@ -79,8 +79,8 @@ void el_header_syms(int sf, int len, uint16_t *out)
 
 int el_tx_start(el_tx *t, const el_modem_cfg *c, int sf, const uint8_t *data, int len)
 {
-    uint8_t cw[EL_SF_MAX], b[EL_MAX_PAYLOAD + EL_CRC_LEN];
-    if (sf < EL_SF_MIN || sf > EL_SF_MAX || len < 0 || len > EL_MAX_PAYLOAD) return -1;
+    uint8_t cw[EL_TX_SF_MAX], b[EL_MAX_PAYLOAD + EL_CRC_LEN];
+    if (sf < EL_SF_MIN || sf > EL_TX_SF_MAX || len < 0 || len > EL_MAX_PAYLOAD) return -1;
     memset(t, 0, sizeof *t);
     t->cfg = *c; t->sf = sf;
 

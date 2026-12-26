@@ -1,5 +1,6 @@
 /* Fast checks of the coding, framing and call-sign code, and clean loopback. */
 #include "../sim/channel.h"
+#include "../radio/el_chirp.h"
 #include "../link/el_link.h"
 #include "../host/src/esp32link_proto.h"
 #include <stdio.h>
@@ -24,6 +25,7 @@ static int decode(const el_tx *t, int sf, int ruin, uint8_t *b, rng_t *r)
 }
 
 static uint8_t last[256]; static int last_n;
+#define CHECK_QUIET(c) do { if (!(c)) { fails++; printf("FAIL line %d %s\n", __LINE__, #c); } } while (0)
 static void keep(void *u, const uint8_t *d, int n, const el_rx_info *i) { (void)u; (void)i; memcpy(last, d, (size_t)n); last_n = n; }
 
 int main(void)
@@ -98,6 +100,31 @@ int main(void)
     }
     CHECK(wrong == 0); CHECK(after == 20000);
     for (long k = 0; k < 2000000; k++) lp_decode(&dc, (uint8_t)(rng_u(&r) * 256)); /* junk must not crash */
+    /* Live chirps: phase stays with the ideal signal, byte writes included. */
+    for (int sf = 7; sf <= 11; sf++) {
+        static el_tx a, b; el_chirp g; const double W = 2e-6; double ph = 0, want = 0, off = 0, last_e = 0; int n = 0;
+        uint8_t msg[60]; for (int i = 0; i < 60; i++) msg[i] = (uint8_t)(rng_u(&r) * 256);
+        el_tx_start(&a, &c, sf, msg, 60); el_tx_start(&b, &c, sf, msg, 60);
+        el_chirp_start(&g, &a, 2440e6, W * 1e6);
+        double w0 = (2440e6 * 4 / 3 / 40e6 - 32) * 65536; uint32_t was = g.base;
+        while (!el_chirp_done(&g)) {
+            uint32_t w = el_chirp_next(&g); double t = 10e-6;
+            if (w >> 8 != was >> 8) {
+                int m = el_chirp_mid(was, w);
+                ph += ((was & ~255u) + m - w0) * EL_SDM_HZ * W + ((w & ~255u) + m - w0) * EL_SDM_HZ * W; t -= 2 * W;
+            }
+            ph += (w - w0) * EL_SDM_HZ * t; was = w;
+            want += el_tx_advance(&b, 2); n++;
+            /* A big jump at the wrap may miss, but the next setting must repair it.
+             * The repair can cross a byte too, so allow 0.1 cycle for one 10 us step. */
+            double e = fabs(ph - want), both = e < last_e ? e : last_e;
+            CHECK_QUIET(e < 0.3);
+            if (both > off) off = both;
+            last_e = e;
+        }
+        CHECK(el_tx_done(&b)); CHECK(n == a.total << (sf - 1));
+        CHECK(off < 0.1); if (off >= 0.1) printf("  SF%d phase off by %.3f cycles\n", sf, off);
+    }
     printf("units: %d checks, %d failed\n", checks, fails);
     return fails != 0;
 }

@@ -15,6 +15,7 @@ extern "C" {
 #ifndef EL_SF_MAX
 #define EL_SF_MAX 11 /* 10 halves the memory needed */
 #endif
+#define EL_TX_SF_MAX 11 /* sending needs no memory for this */
 #define EL_N_MAX (1 << EL_SF_MAX)
 #define EL_MAX_PAYLOAD 255
 #define EL_CRC_LEN 4
