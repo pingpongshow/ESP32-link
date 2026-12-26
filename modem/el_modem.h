@@ -11,7 +11,7 @@
 extern "C" {
 #endif
 
-#define EL_SF_MIN 7
+#define EL_SF_MIN 5
 #ifndef EL_SF_MAX
 #define EL_SF_MAX 11 /* 10 halves the memory needed */
 #endif
@@ -21,7 +21,7 @@ extern "C" {
 #define EL_CRC_LEN 4
 #define EL_PREAMBLE 8
 #define EL_HDR_SYMS 8
-#define EL_MAX_SYMS (EL_HDR_SYMS + 5 * 75) /* SF7, 255 bytes */
+#define EL_MAX_SYMS (EL_HDR_SYMS + 5 * 104) /* SF5, 255 bytes */
 
 typedef struct { float re, im; } el_cf;
 

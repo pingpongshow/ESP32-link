@@ -8,6 +8,8 @@
 //   D              print the raw samples held, 8-bit I and Q at 250 kS/s
 //   P<sf>,<n>,<len>  send n packets; sf 1 is BPSK and 2 is QPSK, for R too
 //   G<gain>  hold this gain, 0 = automatic
+//   N<tenths>      add noise of this size to what is received, 0 = none
+//   H<scale>       hold the scale from samples to 8 bits, 0 = automatic
 #include "src/radio/el_radio_hw.h"
 static int todo, plen = 16, psf, count_; static uint32_t good, wrong, gap, said;
 static uint32_t seen[4];
@@ -26,6 +28,19 @@ void app_packet(const uint8_t *d, int len, const el_rx_info *i) {
 void app_sent(void) { gap = millis(); if (!todo) Serial.printf("sent all, late %u, to send %u us, to receive %u us\n", R.tx_late, R.to_tx_us, R.to_rx_us); }
 void app_poll(uint32_t now) {
   int c = Serial.read();
+  if (c == 'N') {
+    static int8_t *tab; int n = Serial.parseInt();
+    if (!tab) tab = (int8_t *)malloc(4096);
+    R.noise = NULL; double sum = 0;
+    for (int k = 0; tab && k < 4096; k++) {
+      float u = (esp_random() >> 8) / 16777216.0f + 1e-7f, v = (esp_random() >> 8) / 16777216.0f;
+      float x = roundf(n / 10.0f * sqrtf(-2 * logf(u)) * cosf(6.2831853f * v));
+      tab[k] = (int8_t)(x > 127 ? 127 : x < -127 ? -127 : x); sum += (double)tab[k] * tab[k];
+    }
+    if (n && tab) R.noise = tab;
+    Serial.printf("noise power %.2f\n", 2 * sum / 4096);
+  }
+  if (c == 'H') { R.scale_hold = Serial.parseInt(); Serial.printf("scale %d\n", R.scale_hold); }
   if (c == 'R') { int sf = Serial.parseInt(); radio_listen(sf, 0); Serial.printf("listening SF%d\n", R.sf); }
   if (c == 'P') { psf = Serial.parseInt(); todo = Serial.parseInt(); plen = Serial.parseInt(); plen = constrain(plen, 2, 255); count_ = 0; R.tx_late = 0; Serial.printf("sending %d of %d bytes at SF%d\n", todo, plen, psf); }
   if (c == 'K') {

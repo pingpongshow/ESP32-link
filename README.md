@@ -8,7 +8,7 @@ functions and works only with the Arduino ESP32 core 2.0.x.
 
 | Folder | Contents |
 |---|---|
-| `modem/` | Chirp modem, and experimental BPSK/QPSK packets, plain C, no ESP32 calls |
+| `modem/` | Chirp modem, plain C, no ESP32 calls; also a parked BPSK experiment |
 | `link/` | Packets, resends, rate control, recovery |
 | `node/` | Modem-board side of the host port; plain serial mode |
 | `host/` | Host library (also an Arduino library) |
@@ -27,24 +27,25 @@ functions and works only with the Arduino ESP32 core 2.0.x.
 
 Between an ESP32-S3 and an original ESP32 on a bench, weakest drive, strong signal:
 
-| Mode | Files, with answers | One way, no answers |
+| Level | One way, no answers | Files, with answers |
 |---|---|---|
-| Fast (SF7) | 5.3 to 5.7 kbit/s | 7 kbit/s |
-| Medium (SF9) | 1.4 to 1.5 kbit/s | 2.5 kbit/s |
-| Slow (SF11) | not tested, needs two S3s | 0.76 kbit/s |
+| SF5 | 12 to 18 kbit/s | not in the link yet |
+| SF6 | 12 kbit/s | not in the link yet |
+| SF7 | 7.4 kbit/s | 4.9 to 5.7 kbit/s |
+| SF8 | 3.9 to 4.3 kbit/s | not in the link yet |
+| SF9 | 2.5 kbit/s | 1.4 to 1.5 kbit/s |
+| SF10 | 1.4 kbit/s | not in the link yet |
+| SF11 | 0.75 kbit/s | not tested, needs two S3s |
+
+Each slower level hears signals about 3 dB weaker. An original ESP32 receives SF10 and
+faster; an ESP32-S3 receives them all.
 
 A short message takes about 0.3 s. Plain serial runs at 4.7 to 5.4 kbit/s one way, and
 2.7 to 5.5 kbit/s in all when both ends send at once. Details are in `PLAN.md`.
 
-**Experimental, in `radio_bench` only:** single packets one way, no answers or resends.
-
-| Mode | One way, 255-byte packets | Packets that arrived |
-|---|---|---|
-| BPSK | 22 to 28 kbit/s | 48 to 59 of 60 |
-| QPSK | 39 to 41 kbit/s | 56 to 59 of 60 |
-
-In simulation these need about 12 dB more signal than Fast, so they suit short distances.
-`link_node` cannot use them yet.
+The project is about distance at low power, so work goes into these chirp modes. A faster
+BPSK mode has been tried in `radio_bench` (22 to 28 kbit/s one way, short distances only)
+and may be added later. `link_node` does not have it.
 
 ## Build and test (Mac or Linux)
 

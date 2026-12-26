@@ -166,6 +166,15 @@ int main(int ac, char **av)
 {
     full = ac > 1 && !strcmp(av[1], "full");
     if (full) n = 300;
+    if (ac > 2 && !strcmp(av[1], "level")) { /* one spreading factor, 5 to 11: modem_sim level 6 */
+        int sf = atoi(av[2]); double at = -7.5 - 2.6 * (sf - 7), e;
+        if (sf < EL_SF_MIN || sf > EL_SF_MAX) return 2;
+        double ideal = threshold(sf, 40, 300, 0, at - 2), real = threshold(sf, 40, sf > 9 ? 60 : 150, &T[1].m, at - 3);
+        double loss = per(sf, at + 15, 255, 60, &T[1].m, 9, &e), q = noise_only(sf);
+        printf("SF%d: 10%% loss at %.1f dB, ideal %.1f; 255 bytes at %+.1f dB: %.0f%% lost; 60 s of noise: %d false starts, %d false packets\n",
+               sf, real, ideal, at + 15, 100 * loss, (int)(q / 1000), (int)fmod(q, 1000));
+        return real - ideal > 2.05 || loss > 0.05;
+    }
     if (ac > 3) { /* one cell: modem_sim row sf-index [packets] */
         if (ac > 4) n = atoi(av[4]);
         printf("%s: %.1f dB\n", T[atoi(av[2])].name, job(3 + 3 * atoi(av[2]) + atoi(av[3])));

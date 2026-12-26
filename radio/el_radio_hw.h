@@ -17,7 +17,7 @@ void app_packet(const uint8_t *d, int len, const el_rx_info *info);
 void app_sent(void);           /* the radio is receiving again */
 void app_poll(uint32_t now);   /* about once a millisecond */
 #define RADIO_MHZ 2440
-#define RADIO_WEAKEST 120
+#define RADIO_WEAKEST 120 /* do not go higher: 136 and up are far LOUDER, the setting wraps */
 
 extern "C" {
 void rom_chip_i2c_writeReg(int block, int host, int reg, int value);
@@ -87,6 +87,8 @@ static struct {
     volatile int keep;           /* a BPSK or QPSK packet is arriving: do not pause for interrupts */
     uint32_t rd, lost, busy, word, rx_word;
     int gain, gain_min, gain_max, gain_hold, att, sf;
+    volatile int scale_hold;     /* measuring: a fixed scale from sample to 8 bits, 0 = automatic */
+    const int8_t *noise;         /* measuring: 4096 values added to what the modem gets, or NULL */
     volatile int32_t level;      /* smoothed |I| + |Q|, clipping starts near 16000 */
     float write_us;
     double tx_hz, tuned_hz;
@@ -217,7 +219,7 @@ static void IRAM_ATTR radio_core1(void *)
                 mi += i; mq += q;
                 int32_t a = ((i < 0 ? -i : i) + (q < 0 ? -q : q)) << 8;
                 lv += a > lv ? (a - lv) >> 6 : (a - lv) >> 9;
-                if (!(w & 15)) { R.level = lv >> 8; scale = (45 << 12) / ((lv >> 8) + 1); }
+                if (!(w & 15)) { R.level = lv >> 8; scale = R.scale_hold ? R.scale_hold : (45 << 12) / ((lv >> 8) + 1); }
                 i = i * scale >> 12; q = q * scale >> 12;
                 el_iq8 *p = R.ring[at / R_BLOCK] + at % R_BLOCK;
                 p->i = (int8_t)(i > 127 ? 127 : i < -127 ? -127 : i);
@@ -317,6 +319,15 @@ static void radio_core0(void *)
         }
         uint32_t t0 = micros(), at = R.rd % R_RING;
         const el_iq8 *in = R.ring[at / R_BLOCK] + at % R_BLOCK;
+        el_iq8 noisy[64];
+        if (R.noise) {
+            uint32_t a = esp_random(), b = a >> 12;
+            for (int k = 0; k < 64; k++) {
+                int i = in[k].i + R.noise[(a + k) & 4095], q = in[k].q + R.noise[(b + k * 3) & 4095];
+                noisy[k].i = (int8_t)(i > 127 ? 127 : i < -127 ? -127 : i); noisy[k].q = (int8_t)(q > 127 ? 127 : q < -127 ? -127 : q);
+            }
+            in = noisy;
+        }
         if (R.sf <= 2) el_psk_rx_push(&R.prx, in, 64); else el_rx_push(R.rx, in, 64);
         R.keep = R.sf <= 2 && el_psk_rx_busy(&R.prx);
         R.rd += 64;

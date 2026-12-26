@@ -36,7 +36,7 @@ int main(void)
     CHECK(el_crc32((const uint8_t *)"123456789", 9) == 0xCBF43926u);
 
     int all = 1, repaired = 0, tried = 0;
-    for (int sf = 7; sf <= 11; sf++) for (int len = 0; len <= 255; len++) {
+    for (int sf = EL_SF_MIN; sf <= 11; sf++) for (int len = 0; len <= 255; len++) {
         for (int i = 0; i < len; i++) d[i] = (uint8_t)(rng_u(&r) * 256);
         el_tx_start(&t, &c, sf, d, len);
         if (t.nsym != 8 + el_payload_syms(sf, len) || t.nsym > EL_MAX_SYMS) all = 0;
@@ -46,7 +46,7 @@ int main(void)
     CHECK(all);
     printf("one lost symbol per block repaired in %d of %d packets\n", repaired, tried);
     CHECK(repaired > tried * 95 / 100);
-    CHECK(el_tx_start(&t, &c, 6, d, 5) < 0 && el_tx_start(&t, &c, 7, d, 256) < 0);
+    CHECK(el_tx_start(&t, &c, EL_SF_MIN - 1, d, 5) < 0 && el_tx_start(&t, &c, 7, d, 256) < 0);
 
     /* Quantised FM must follow the exact phase. */
     el_tx a; el_fm f = { 40000, 458, 0 }; double worst = 0, pa = 0, pf = 0;
@@ -60,7 +60,7 @@ int main(void)
     CHECK(fabs(el_airtime_ms(&c, 7, 0) - (13 + 8 + 10) * 0.64) < 0.01);
 
     /* Longest packet at every spreading factor, clean, through the full receiver. */
-    for (int sf = 7; sf <= 11; sf++) {
+    for (int sf = EL_SF_MIN; sf <= 11; sf++) {
         static el_rx rx; static rxsim fe; txsim s = {0};
         for (int i = 0; i < 255; i++) d[i] = (uint8_t)(rng_u(&r) * 256);
         rxsim_init(&fe); fe.lsb = 60; el_rx_init(&rx, &c, sf, keep, 0); last_n = -1;
@@ -101,7 +101,7 @@ int main(void)
     CHECK(wrong == 0); CHECK(after == 20000);
     for (long k = 0; k < 2000000; k++) lp_decode(&dc, (uint8_t)(rng_u(&r) * 256)); /* junk must not crash */
     /* Live chirps: phase stays with the ideal signal, byte writes included. */
-    for (int sf = 7; sf <= 11; sf++) {
+    for (int sf = EL_SF_MIN; sf <= 11; sf++) {
         static el_tx a, b; el_chirp g; const double W = 2e-6; double ph = 0, want = 0, off = 0, last_e = 0; int n = 0;
         uint8_t msg[60]; for (int i = 0; i < 60; i++) msg[i] = (uint8_t)(rng_u(&r) * 256);
         el_tx_start(&a, &c, sf, msg, 60); el_tx_start(&b, &c, sf, msg, 60);
