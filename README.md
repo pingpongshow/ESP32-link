@@ -1,10 +1,10 @@
 # ESP32-link
 
 A long-range, low-rate 2.4 GHz data link using chirp modulation on the ESP32's
-own radio. **Status: works in simulation. On hardware, one-way
-packets have been sent by an original ESP32 and received by an ESP32-S3 across a
-bench. Range and a two-way link are untested.** There is
-no radio driver yet. That is stage 2, which needs hardware measurements.
+own radio. **Status: a two-way link works between an ESP32-S3 and an original ESP32 on a
+bench**, at the weakest drive: messages, files, automatic rates and recovery.
+Range and transmit power are not measured. The radio driver uses undocumented
+functions and works only with the Arduino ESP32 core 2.0.x.
 
 | Folder | Contents |
 |---|---|
@@ -12,8 +12,11 @@ no radio driver yet. That is stage 2, which needs hardware measurements.
 | `link/` | Packets, resends, rate control, recovery |
 | `node/` | Modem-board side of the host port; plain serial mode |
 | `host/` | Host library (also an Arduino library) |
+| `radio/` | Radio driver for the ESP32 and ESP32-S3 (experimental) |
 | `sim/` | Simulated radio path and two-station world |
 | `tools/` | `linkctl` command line, `sim_ports` virtual modems, firmware build |
+| `firmware/link_node` | The modem program: radio, link and USB port |
+| `firmware/radio_bench` | Packet tests between two boards |
 | `firmware/modem_bench` | Modem speed test on a real chip; no radio used |
 | `firmware/wroom_radio_test` | Experiment: tone and chirps from the original ESP32 |
 | `firmware/s3_tone_meter` | Experiment: an ESP32-S3 as a receiver, live or recording |
@@ -35,6 +38,17 @@ no radio driver yet. That is stage 2, which needs hardware measurements.
     build/linkctl PORT_A send "hello"     also: chat, sendfile, recvfile, status, rate, auto
 
 `sim_ports --serial` gives plain bytes in, bytes out.
+
+## Two boards
+
+Flash `link_node` on both, then use `linkctl` as above with the boards' ports. They
+use 2440 MHz and SF9 to SF7 at the weakest drive. `linkctl PORT channel MHZ`
+changes channel; set both ends alike. It worked from 2415 to 2450 MHz.
+
+- An original ESP32 can send SF11 but has no memory to receive it. Two S3s can use
+  it: build both with `NODE_FLAGS="-DSLOWEST=0"`.
+- `NODE_FLAGS="-DSERIAL_MODE=1"` gives plain bytes in, bytes out. There is no flow
+  control yet, so keep under about 1,000 bytes waiting.
 
 ## Firmware
 
@@ -72,5 +86,6 @@ Implement `el_radio` in `link/el_link.h`, and:
   a gap that is skipped loses the packet.
 - **Keep the carrier phase continuous.** Gaps of 10 us between bursts cost about
   1 dB and 50 us about 3 dB, but a random phase after each gap never decodes.
+- Set up every interrupt from the core that is not sampling.
 - Know its transmit-to-receive time and set `turnaround_ms` on both ends.
 - Report a packet in progress through `busy()`.

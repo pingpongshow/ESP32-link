@@ -69,20 +69,23 @@ void rom_write_rfpll_sdm(const uint8_t b[3]);
 #else
 #define R_BLOCKS 3 /* 98 ms */
 #endif
-static const uint32_t R_RING = R_BLOCK * R_BLOCKS, R_AVG = 127, R_SETTLE = 60;
+static const uint32_t R_RING = R_BLOCK * R_BLOCKS, R_SETTLE = 60;
 static struct {
     el_iq8 *ring[R_BLOCKS];
     el_rx *rx;
     el_tx tx;
     el_chirp chirp;
-    volatile uint32_t wr, late, worst, failed, tx_late, to_tx_us, to_rx_us;
-    volatile int cmd;            /* 0 receive, 1 send, 2 retune */
+    volatile uint32_t wr, zeros, late, worst, failed, tx_late, to_tx_us, to_rx_us;
+    volatile int cmd;            /* 0 receive, 1 send, 2 fine tune, 3 stand aside */
+    volatile int aside;
     volatile int sent;
     uint32_t rd, lost, busy, word, rx_word;
     int gain, gain_min, gain_max, gain_hold, att, sf;
     volatile int32_t level;      /* smoothed |I| + |Q|, clipping starts near 16000 */
     float write_us;
-    double tx_hz;
+    double tx_hz, tuned_hz;
+    volatile int avg;            /* samples averaged, less 1; longer rejects other channels better */
+    float avg_us[2];             /* measured: 128 and 256 samples */
 } R;
 
 static inline void IRAM_ATTR sdm_reg(int r, uint32_t v)
@@ -163,13 +166,25 @@ static void IRAM_ATTR radio_core1(void *)
     int32_t mi = 0, mq = 0, lv = 100 << 8, scale = 0;
     for (;;) {
         IQ_SETUP = (IQ_SETUP & IQ_SETUP_MASK) | IQ_SETUP_BITS;
-        uint32_t idle = (IQ_CTRL & 0x7fe60000u) | 0x00100000u | R_AVG << 2;
+        uint32_t idle = (IQ_CTRL & 0x7fe60000u) | 0x00100000u | (uint32_t)R.avg << 2;
+        int32_t even = 128 * 256 / (R.avg + 1); /* same level whatever the average */
         uint32_t next = ESP.getCycleCount() + step;
         while (!R.cmd) {
             portENTER_CRITICAL(&mux); /* opened 10 times a second: the watchdog allows 300 ms */
             for (int k = 0; k < 25000 && !R.cmd; k++) {
                 int32_t behind = (int32_t)(ESP.getCycleCount() - next);
                 if (behind > 48) { R.late++; if (behind > (int32_t)R.worst) R.worst = (uint32_t)behind; }
+                /* Missed samples become zeros. Chasing them would put many in the
+                 * wrong place; short gaps cost the modem almost nothing. */
+                if (behind > (int32_t)step) {
+                    do {
+                        el_iq8 *z = R.ring[at / R_BLOCK] + at % R_BLOCK;
+                        z->i = z->q = 0;
+                        if (++at == R_RING) at = 0;
+                        w++; R.zeros++; next += step; behind -= (int32_t)step;
+                    } while (behind > 0);
+                    R.wr = w;
+                }
                 while ((int32_t)(ESP.getCycleCount() - next) < 0) {}
                 IQ_CTRL = idle | 1;
                 uint32_t t = ESP.getCycleCount();
@@ -177,7 +192,7 @@ static void IRAM_ATTR radio_core1(void *)
                 IQ_CTRL = idle | 3;
                 t = ESP.getCycleCount();
                 while (!IQ_READY) if (ESP.getCycleCount() - t > 12000) { R.failed++; break; }
-                int32_t i = SUM_I >> 8, q = SUM_Q >> 8;
+                int32_t i = (SUM_I >> 8) * even >> 8, q = (SUM_Q >> 8) * even >> 8;
                 IQ_CTRL = idle | 1;
                 IQ_CTRL = idle;
                 /* remove the centre offset, scale to 8 bits */
@@ -197,20 +212,45 @@ static void IRAM_ATTR radio_core1(void *)
             portEXIT_CRITICAL(&mux);
         }
         if (R.cmd == 1) { radio_send_now(&mux); R.cmd = 0; R.sent = 1; }
+        else if (R.cmd == 3) { R.aside = 1; while (R.cmd == 3) vTaskDelay(1); R.aside = 0; }
         else { sdm_move(R.rx_word); R.cmd = 0; }
     }
 }
 
+/* A move of more than a few MHz needs the chip's own tuning, which recalibrates. */
+static void radio_tune(double hz)
+{
+    while (R.cmd) {}
+    R.cmd = 3;
+    while (!R.aside) vTaskDelay(1);
+    int mhz = (int)(hz / 1e6 + 0.5);
+#if CONFIG_IDF_TARGET_ESP32S3
+    phy_set_freq(mhz, 0);
+#else
+    int ch = (mhz - 2407 + 2) / 5;
+    ch = ch < 1 ? 1 : ch > 13 ? 13 : ch;
+    esp_wifi_set_channel(ch == 6 ? 7 : 6, WIFI_SECOND_CHAN_NONE); /* the same channel again does nothing */
+    esp_wifi_set_channel(ch, WIFI_SECOND_CHAN_NONE);
+#endif
+    R.tuned_hz = hz;
+    rom_rx_gain_force(1, R.gain);
+    sdm_full(R.rx_word);
+    R.cmd = 0;
+}
 static int radio_sending(void) { return R.cmd == 1 || R.sent; }
 static void radio_listen(int sf, float offset_hz)
 {
     uint32_t w = word_of(RADIO_MHZ * 1e6 + offset_hz);
     if (sf != R.sf || w != R.rx_word) { R.sf = sf; el_rx_set_sf(R.rx, sf); }
-    if (w != R.word || w != R.rx_word) { R.rx_word = w; if (!radio_sending()) R.cmd = 2; }
+    if (w == R.rx_word && w == R.word) return;
+    R.rx_word = w;
+    if (radio_sending()) return; /* used when it goes back to receiving */
+    if (fabs(R.tx_hz - R.tuned_hz) > 1.5e6) radio_tune(R.tx_hz); else R.cmd = 2;
 }
 static int radio_send(int sf, const uint8_t *d, int len)
 {
     if (radio_sending()) return -1;
+    if (fabs(R.tx_hz - R.tuned_hz) > 1.5e6) radio_tune(R.tx_hz);
     while (R.cmd) {}
     if (el_tx_start(&R.tx, &R.rx->cfg, sf, d, len)) return -2;
     el_chirp_start(&R.chirp, &R.tx, R.tx_hz, R.write_us);
@@ -263,7 +303,7 @@ static const char *radio_begin(int sf)
 #if CONFIG_IDF_TARGET_ESP32S3
     phy_set_freq(RADIO_MHZ, 0);
 #endif
-    R.gain_min = 40; R.gain_max = R.gain = 72; R.att = RADIO_WEAKEST; R.level = 100; R.sf = sf; R.tx_hz = RADIO_MHZ * 1e6;
+    R.gain_min = 40; R.gain_max = R.gain = 72; R.att = RADIO_WEAKEST; R.level = 100; R.sf = sf; R.tx_hz = R.tuned_hz = RADIO_MHZ * 1e6; R.avg = 191; /* the most that fits in 4 us on both chips */
     rom_rx_gain_force(1, R.gain);
     R.rx_word = word_of(RADIO_MHZ * 1e6);
     rom_chip_i2c_writeReg(99, SDM_HOST, 5, R.rx_word & 255); /* opens the bus to this block */
@@ -271,6 +311,15 @@ static const char *radio_begin(int sf)
     uint32_t t = ESP.getCycleCount();
     for (int i = 0; i < 200; i++) sdm_reg(5, R.rx_word & 255);
     R.write_us = (ESP.getCycleCount() - t) / 200.0f / getCpuFrequencyMhz();
+    for (int k = 0; k < 2; k++) {
+        IQ_SETUP = (IQ_SETUP & IQ_SETUP_MASK) | IQ_SETUP_BITS;
+        uint32_t idle = (IQ_CTRL & 0x7fe60000u) | 0x00100000u | (uint32_t)(k ? 255 : 127) << 2;
+        IQ_CTRL = idle | 1; delayMicroseconds(1); IQ_CTRL = idle | 3;
+        t = ESP.getCycleCount();
+        while (!IQ_READY && ESP.getCycleCount() - t < 24000) {}
+        R.avg_us[k] = (float)(ESP.getCycleCount() - t) / getCpuFrequencyMhz();
+        IQ_CTRL = idle | 1; IQ_CTRL = idle;
+    }
     el_modem_cfg c;
     el_modem_default(&c);
     el_rx_init(R.rx, &c, sf, radio_got, NULL);

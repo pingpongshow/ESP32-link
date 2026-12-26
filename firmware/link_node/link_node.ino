@@ -3,11 +3,18 @@
 // It transmits whenever it has something to send or answer, at the weakest drive.
 #include "src/radio/el_radio_hw.h"
 #include "src/node/el_node.h"
+#if CONFIG_IDF_TARGET_ESP32S3
+#include "hal/usb_serial_jtag_ll.h"
+#endif
 
 // 0 = SF11, 1 = SF9, 2 = SF7. Both ends must agree. An original ESP32 has no
 // memory to receive SF11; use 0 only between two ESP32-S3s.
+#ifndef SLOWEST
 #define SLOWEST 1
+#endif
+#ifndef SERIAL_MODE
 #define SERIAL_MODE 0 // 1: plain bytes in, bytes out
+#endif
 
 static el_node node;
 static bool ready;
@@ -23,6 +30,23 @@ static float hw_airtime(void *, int sf, int len) { return el_airtime_ms(&R.rx->c
 static void to_host(void *, const uint8_t *d, int n) {
   if (!SERIAL_MODE) Serial.write((uint8_t)0); // ends any stray bytes, which would spoil this frame
   Serial.write(d, n);
+}
+
+// The core's USB driver sometimes thinks for a moment that the cable is out, and
+// data written then waits for the next write. Nudge it while anything is waiting.
+static void usb_nudge(uint32_t now) {
+#if CONFIG_IDF_TARGET_ESP32S3
+  static uint32_t since;
+  static int empty;
+  int room = Serial.availableForWrite();
+  if (room > empty) empty = room;
+  if (room == empty) since = now;
+  else if (now - since >= 5) {
+    since = now;
+    usb_serial_jtag_ll_ena_intr_mask(USB_SERIAL_JTAG_INTR_SERIAL_IN_EMPTY);
+    usb_serial_jtag_ll_txfifo_flush();
+  }
+#endif
 }
 
 void app_packet(const uint8_t *d, int len, const el_rx_info *i) { el_link_rx(&node.link, d, len, i->snr_db, i->level_db, i->cfo_hz); }
@@ -41,6 +65,7 @@ void app_poll(uint32_t now) {
   int n = min(Serial.available(), min((int)sizeof b, el_node_space(&node)));
   if (n > 0) el_node_from_host(&node, b, Serial.readBytes(b, n));
   el_node_poll(&node, now);
+  usb_nudge(now);
 }
 
 // Interrupts run on the core that sets them up, and core 1 is busy with the radio
