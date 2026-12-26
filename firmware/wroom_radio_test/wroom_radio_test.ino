@@ -21,6 +21,7 @@ void ram_start_tx_tone(int on1, int f1, int att1, int on2, int f2, int att2);
 void rom_stop_tx_tone(int which);          // 0 = both
 void rom_write_rfpll_sdm(const uint8_t b[3]); // frequency word, then "take effect"
 void txcal_debuge_mode(int pwdet);         // power up the transmit chain (sic)
+void rom_chip_i2c_writeReg(int block, int host, int reg, int value);
 void ram_txcal_work_mode(void);            // back to normal
 }
 
@@ -120,10 +121,42 @@ static void steps() {
   off();
 }
 
+// Ways to update the frequency while a tone is on. Synthesiser registers: 3, 4, 5
+// are the frequency word, high to low; 0 is what rom_write_rfpll_sdm sets to 7
+// before and 23 after.
+static inline void IRAM_ATTR reg(int r, int v) { rom_chip_i2c_writeReg(99, 0, r, v); }
+static inline void IRAM_ATTR low1(uint32_t w) { reg(5, w & 255); }
+static inline void IRAM_ATTR low2(uint32_t w) { reg(4, w >> 8 & 255); reg(5, w & 255); }
+static void repeat(const char *name, void (*f)()) {
+  Serial.printf("= %s\n", name);
+  Serial.flush();
+  uint32_t n = 0, t0 = micros();
+  while (micros() - t0 < 900000) { f(); f(); f(); f(); n += 4; }
+  Serial.printf("= -\n* %s: %.1f us each\n", name, 900000.0 / n);
+}
+static void hold(const char *name) { Serial.printf("= %s\n", name); delay(700); }
+static void compare() {
+  static bool b;
+  on();
+  set_word(EDGE); hold("still");
+  low1(EDGE + 60); hold("moved +60 by low byte");
+  low2(EDGE - 20); hold("moved -20 by two bytes");
+  set_word(EDGE + 32);
+  repeat("ROM function, same value", [] { set_word(EDGE + 32); });
+  repeat("control register only", [] { reg(0, 7); reg(0, 23); });
+  repeat("low byte, same value", [] { low1(EDGE + 32); });
+  repeat("low byte, 1 unit flips", [] { b = !b; low1(EDGE + 32 + b); });
+  repeat("two bytes, same value", [] { low2(EDGE + 32); });
+  repeat("two bytes, flips over edge", [] { b = !b; low2(EDGE - b); });
+  set_word(EDGE); hold("still again");
+  Serial.println("= end");
+  off();
+}
+
 static void help() {
   Serial.printf("\nwroom_radio_test, centre 2440 MHz, attenuation %d\n"
     " t  steady tone, 5 s\n s  tone stepping 100 kHz up every second, 5 steps\n"
-    " f  small steps and fast flips, 8 s\n 7  chirp packets, SF7     9  chirp packets, SF9\n"
+    " f  small steps and fast flips, 8 s\n u  compare ways to update the frequency, 9 s\n 7  chirp packets, SF7     9  chirp packets, SF9\n"
     " m  measure frequency-change time (no tone)\n + stronger   - weaker\n", att);
 }
 
@@ -149,6 +182,7 @@ void loop() {
       for (int i = 0; i < 5; i++) { set_word(word_for(CENTRE + i * 100e3)); Serial.printf("+%d kHz\n", i * 100); delay(1000); }
       off(); break;
     case 'f': steps(); break;
+    case 'u': compare(); break;
     case '7': chirps(7); break;
     case '9': chirps(9); break;
     case 'm': timing(); break;
