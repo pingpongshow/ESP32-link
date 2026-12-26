@@ -18,7 +18,7 @@ for chip in ${1:-esp32 esp32s3}; do
   usb=; [ "$chip" = esp32s3 ] && usb=:CDCOnBoot=cdc,USBMode=hwcdc
   for sk in radio_bench link_node; do
     d=$b/$sk/src; mkdir -p "$d/modem" "$d/link" "$d/node" "$d/radio" "$d/host/src"
-    cp firmware/$sk/*.ino "$b/$sk/"; cp modem/* "$d/modem/"; cp link/* "$d/link/"; cp node/* "$d/node/"
+    cp firmware/$sk/* "$b/$sk/"; cp modem/* "$d/modem/"; cp link/* "$d/link/"; cp node/* "$d/node/"
     cp radio/* "$d/radio/"; cp host/src/esp32link_proto.* "$d/host/src/"
     echo "== $sk, $chip"
     arduino-cli compile -b esp32:esp32:$chip$usb --output-dir "$b/out-$sk" \

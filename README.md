@@ -47,8 +47,28 @@ changes channel; set both ends alike. It worked from 2415 to 2450 MHz.
 
 - An original ESP32 can send SF11 but has no memory to receive it. Two S3s can use
   it: build both with `NODE_FLAGS="-DSLOWEST=0"`.
-- `NODE_FLAGS="-DSERIAL_MODE=1"` gives plain bytes in, bytes out. There is no flow
-  control yet, so keep under about 1,000 bytes waiting.
+- `NODE_FLAGS="-DSERIAL_MODE=1"` gives plain bytes in, bytes out, with flow control.
+
+### Flow control in serial mode
+
+When a modem is full it stops its host. When a host stops reading, its modem fills up
+and asks the other modem to wait, which in turn stops the other host. Nothing is
+dropped, however long the wait. Data is still lost if the *radio* link is down for
+over 60 s.
+
+- **ESP32-S3 over USB:** automatic, any data.
+- **Original ESP32, RTS/CTS (default):** any data. Wire GPIO 22 (RTS, out) to the
+  host's CTS and GPIO 19 (CTS, in) to the host's RTS, low meaning "go". Change them
+  with `-DRTS_PIN= -DCTS_PIN=`. Without the RTS wire the host is not stopped.
+- **Original ESP32, XON/XOFF (`-DFLOW=2`):** needs no wires, so it works over the
+  board's own USB socket, but for text only: bytes 0x11 and 0x13 are signals. The
+  board has about 1,200 bytes to spare after it says stop.
+- **On a Mac**, Apple's CP2102 driver refuses the XON/XOFF setting. The program must
+  watch for 0x13 (stop) and 0x11 (go) itself, and send no faster than 11 bytes a
+  millisecond, because the driver cannot take back what it has accepted.
+
+`NODE_FLAGS="-DSERIAL_MODE=1 -DFLOW_TEST=1"` tests RTS/CTS inside an original ESP32
+with nothing wired; see `firmware/link_node/flow_test.h`.
 
 ## Firmware
 

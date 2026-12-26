@@ -17,12 +17,14 @@ static void on_sent(void *u, int handle, int ok)
     if (!n->serial) out(n, LP_SENT, 0, b, 3, 0, 0);
 }
 
+static int ready(void *u) { el_node *n = u; return !n->serial || !n->room || n->room(n->ctx) >= EL_MSG_MAX; }
+
 void el_node_init(el_node *n, int serial, const el_link_cfg *c, const el_radio *r,
                   void (*write)(void *, const uint8_t *, int), void *ctx, uint32_t seed, uint32_t now)
 {
     memset(n, 0, sizeof *n);
     n->serial = serial; n->write = write; n->ctx = ctx; n->now = now;
-    el_link_events e = { n, on_message, on_sent };
+    el_link_events e = { n, on_message, on_sent, ready };
     el_link_init(&n->link, c, r, &e, seed, now);
 }
 

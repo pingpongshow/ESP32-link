@@ -31,6 +31,8 @@ typedef struct {
     void *user;
     void (*on_message)(void *user, const char *from, const uint8_t *data, int len);
     void (*on_sent)(void *user, int handle, int ok);
+    /* Optional. 0: no room for a message now, so the other end is asked to wait. */
+    int (*ready)(void *user);
 } el_link_events;
 
 typedef struct {
@@ -71,6 +73,7 @@ typedef struct {
     el_msg q[EL_QUEUE];
     int qh, state, tries, since_ok, next_handle;
     int off, frag, good_run, step_hold, losses;
+    int held;                /* the other end has no room; ask again now and then */
     uint16_t next_id;
     uint32_t t_next, t_start;
     int replying, reply_rate;

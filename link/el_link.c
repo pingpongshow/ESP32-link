@@ -7,7 +7,8 @@
 #define HDR 11
 #define ACK_LEN (HDR + 4)
 enum { T_DATA = 1, T_ACK = 2 };
-#define F_LAST 0x08
+#define F_LAST 0x08     /* data: end of the message */
+#define F_WAIT 0x08     /* reply: no room, nothing was kept */
 #define F_WANT_ACK 0x10
 #define VERSION 0x20
 enum { IDLE, SENDING, WAIT_ACK, REPLY_DUE, REPLYING };
@@ -18,6 +19,8 @@ static const float NEED[EL_RATES] = { -17.5f, -12.5f, -7.5f };
 #define UP_RUN 4        /* good packets before stepping up; half with 8 dB to spare */
 #define UP_MARGIN 4.f   /* dB to spare before stepping up */
 #define DOWN_MARGIN 1.f
+#define HELD_FRAG 8     /* while the other end has no room, ask with little data */
+#define HELD_MS 400
 
 int el_rate_sf(int r) { return r < 0 ? SF[0] : r >= EL_RATES ? SF[EL_RATES - 1] : SF[r]; }
 
@@ -152,7 +155,7 @@ static void finish(el_link *l, int ok)
     int h = m->handle;
     m->used = 0;
     l->qh = (l->qh + 1) % EL_QUEUE;
-    l->off = l->tries = l->since_ok = 0; l->t_start = l->now;
+    l->off = l->tries = l->since_ok = l->held = 0; l->t_start = l->now;
     if (!ok) l->st.failed++;
     if (l->ev.on_sent) l->ev.on_sent(l->ev.user, h, ok);
 }
@@ -172,7 +175,7 @@ static void go_home(el_link *l)
 static void transmit(el_link *l)
 {
     el_msg *m = &l->q[l->qh];
-    int left = m->len - l->off, n = left < FRAG[l->rate] ? left : FRAG[l->rate];
+    int left = m->len - l->off, most = l->held ? HELD_FRAG : FRAG[l->rate], n = left < most ? left : most;
     int want = l->proposed >= 0 ? l->proposed : m->want_ack ? wanted(l) : l->rate;
     if (want != l->rate && l->proposed < 0) { l->proposed = want; l->old_rate = l->rate; }
     int h = header(l, T_DATA, m->id, l->off, want);
@@ -299,7 +302,8 @@ void el_link_rx(el_link *l, const uint8_t *d, int len, float snr, float level, f
         l->proposed = -1;
         if (l->trim != l->target_trim) { l->trim = l->target_trim; listen(l); }
         l->off = off;
-        l->t_next = l->now + 2 * l->cfg.turnaround_ms;
+        l->held = (d[0] & F_WAIT) != 0;
+        l->t_next = l->now + (l->held ? HELD_MS : 2 * l->cfg.turnaround_ms);
         l->t_start = l->now; /* progress: restart the give-up timer */
         if (off >= m->len) { finish(l, 1); l->t_next = l->now + 2 * l->cfg.turnaround_ms + rnd(l, 8) * slot(l); }
         return;
@@ -308,12 +312,15 @@ void el_link_rx(el_link *l, const uint8_t *d, int len, float snr, float level, f
     heard_peer(l, snr, level, cfo, src);
     int n = len - HDR, last = d[0] & F_LAST, known = l->rx_have && src == l->rx_src && id == l->rx_id;
     if (!known) { l->rx_have = 1; l->rx_src = src; l->rx_id = id; l->rx_off = 0; l->rx_done = 0; }
-    int deliver = 0;
+    int deliver = 0, wait = 0;
     /* Offsets, not counts: a resend may be cut differently at another rate. */
     if (!l->rx_done && off <= l->rx_off && off + n > l->rx_off && off + n <= EL_MSG_MAX) {
-        memcpy(l->rx + off, d + HDR, (size_t)n);
-        l->rx_off = off + n;
-        if (last) { l->rx_done = 1; deliver = 1; }
+        if (l->ev.ready && !l->ev.ready(l->ev.user)) wait = 1;
+        else {
+            memcpy(l->rx + off, d + HDR, (size_t)n);
+            l->rx_off = off + n;
+            if (last) { l->rx_done = 1; deliver = 1; }
+        }
     } else if (known) l->rx_errs++;
     if (d[0] & F_WANT_ACK) {
         l->last_ok = l->now; l->fresh = 1;
@@ -322,6 +329,7 @@ void el_link_rx(el_link *l, const uint8_t *d, int len, float snr, float level, f
         l->reply_rate = clamp(l, want);
         int h = header(l, T_ACK, id, l->rx_off, l->reply_rate);
         l->pkt[5] = hash8(src);
+        if (wait) l->pkt[0] |= F_WAIT;
         float s2 = snr * 2;
         l->pkt[h] = (uint8_t)(int8_t)(s2 > 127 ? 127 : s2 < -128 ? -128 : s2);
         l->pkt[h + 1] = l->rx_errs;

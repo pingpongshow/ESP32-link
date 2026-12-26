@@ -190,10 +190,38 @@ static void s_serial(void)
     printf("    %u and %u bytes in %.1f s, %d wrong\n", E[1].f.w, E[0].f.w, t / 1e3, bad);
     CHECK((int)E[1].f.w == n[0] && (int)E[0].f.w == n[1] && !bad);
 }
+static int host_open;
+static int host_room(void *c) { end *e = c; int k = 2048 - (int)(e->f.w - e->f.r); return host_open || e != &E[1] ? 2048 : k; }
+static void s_serial_hold(void)
+{   /* B's host stops reading for 90 s, longer than the 60 s a message is kept trying */
+    setup(14, 5, 3, 0, 1, "BRAVO");
+    for (int k = 0; k < 2; k++) W.s[k].node.room = host_room;
+    int n[2] = { 14000, 3000 }, in[2] = { 0, 0 }, t, stuck = 0, most = 0;
+    uint32_t sent = 0;
+    for (t = 0; t < 180000 && ((int)E[1].f.w < n[0] || (int)E[0].f.w < n[1]); t++) {
+        host_open = t > 95000;
+        for (int k = 0; k < 2; k++) for (int j = 0; j < 12 && in[k] < n[k] && el_node_space(&W.s[k].node) > 0; j++) {
+            uint8_t b = (uint8_t)(in[k] * 13 + (in[k] >> 8) + k); el_node_from_host(&W.s[k].node, &b, 1); in[k]++;
+        }
+        world_step(&W);
+        if (!host_open && (int)E[1].f.w > most) most = (int)E[1].f.w;
+        if (t == 30000) { stuck = in[0]; sent = W.s[0].node.link.st.tx_packets; }
+        if (t == 90000) {
+            sent = W.s[0].node.link.st.tx_packets - sent;
+            printf("    held: B's host was given %d bytes, A's host stopped after %d; A asked %u times in 60 s; B->A %u of %d\n", most, in[0], sent, E[0].f.w, n[1]);
+            CHECK(in[0] == stuck && in[0] < n[0] && most <= 2048 && sent < 160 && (int)E[0].f.w == n[1]);
+        }
+    }
+    int bad = 0;
+    for (int k = 0; k < 2; k++) for (int j = 0; j < n[k]; j++) bad += E[!k].f.d[j] != (uint8_t)(j * 13 + (j >> 8) + k);
+    printf("    %u and %u bytes in %.1f s, %d wrong\n", E[1].f.w, E[0].f.w, t / 1e3, bad);
+    CHECK((int)E[1].f.w == n[0] && (int)E[0].f.w == n[1] && !bad && !W.s[0].node.link.st.failed);
+}
 static const struct { const char *n; void (*f)(void); } S[] = {
     { "hello", s_hello }, { "file", s_file }, { "weak", s_weak }, { "offset", s_offset }, { "fade", s_fade },
     { "oneway-fade", s_oneway_fade }, { "both", s_both }, { "lock", s_lock }, { "edge", s_edge },
-    { "giveup", s_giveup }, { "noack", s_noack }, { "channel", s_channel }, { "serial", s_serial } };
+    { "giveup", s_giveup }, { "noack", s_noack }, { "channel", s_channel }, { "serial", s_serial },
+    { "serial-hold", s_serial_hold } };
 #define NS ((int)(sizeof S / sizeof S[0]))
 
 int main(int ac, char **av)
