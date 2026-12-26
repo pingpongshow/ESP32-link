@@ -18,6 +18,12 @@ for chip in ${1:-esp32 esp32s3}; do
     echo "== s3_tone_meter, $chip"
     arduino-cli compile -b esp32:esp32:$chip:CDCOnBoot=cdc,USBMode=hwcdc \
       --output-dir "$b/out-tone" firmware/s3_tone_meter
+    mkdir -p "$b/s3_live_rx/src"
+    cp firmware/s3_live_rx/*.ino "$b/s3_live_rx/"; cp modem/* "$b/s3_live_rx/src/"
+    echo "== s3_live_rx, $chip"
+    arduino-cli compile -b esp32:esp32:$chip:CDCOnBoot=cdc,USBMode=hwcdc --output-dir "$b/out-live" \
+      --build-property "compiler.c.extra_flags=-O3 -ffast-math -DEL_SF_MAX=$sf" \
+      --build-property "compiler.cpp.extra_flags=-DEL_SF_MAX=$sf" "$b/s3_live_rx"
     continue
   fi
   mkdir -p "$b/wroom_radio_test/src"

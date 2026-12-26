@@ -17,6 +17,7 @@ no radio driver yet. That is stage 2, which needs hardware measurements.
 | `firmware/modem_bench` | Modem speed test on a real chip; no radio used |
 | `firmware/wroom_radio_test` | Experiment: tone and chirps from the original ESP32 |
 | `firmware/s3_tone_meter` | Experiment: an ESP32-S3 as a receiver, live or recording |
+| `firmware/s3_live_rx` | Experiment: live packet receiver on an ESP32-S3 |
 | `tools/decode_capture.c` | Decodes an S3 recording with the real modem |
 
 ## Build and test (Mac or Linux)
