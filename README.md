@@ -43,8 +43,8 @@ so two S3s go down to SF11 and any pair with an original ESP32 stops at SF10. No
 needs setting.
 
 **The channel matters.** These figures are for 2450 MHz, between Wi-Fi channels 6 and 11.
-On a channel shared with a Wi-Fi access point, files still arrived intact but at only 1.4
-to 3.5 kbit/s from the WROOM to the S3.
+On a channel shared with a Wi-Fi access point, files arrived intact at 6 to 9 kbit/s from
+the WROOM to the S3, and 9 to 12 kbit/s the other way.
 
 A short message takes about 0.3 s. Plain serial carried 10.7 kbit/s in
 all with both ends sending at once (one run of 12,000 bytes each way). Details are in `PLAN.md`.

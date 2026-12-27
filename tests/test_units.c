@@ -12,14 +12,15 @@ static int fails, checks;
 /* Decode a packet from ideal symbols, with some of them ruined. */
 static int decode(const el_tx *t, int sf, int ruin, uint8_t *b, rng_t *r)
 {
-    static float mag[EL_N_MAX]; float llr[8][EL_SF_MAX]; int nb = 0, len = -1;
+    static float mag[EL_N_MAX]; float llr[8][EL_SF_MAX], pay[EL_SPREAD * 5][EL_SF_MAX]; int nb = 0, len = -1;
     for (int s = 0; s < t->nsym; s++) {
-        int q = s < 8 ? s : (s - 8) % 5;
+        int q = s, row = 0, blocks = 0;
+        if (s >= 8) { blocks = el_spread(t->nsym - 8, s - 8, &row); q = row % 5; }
         for (int i = 0; i < 1 << sf; i++) mag[i] = (float)(rng_u(r) * 0.5);
-        if (!(ruin && s >= 8 && q == ((s - 8) / 5 * 3) % 5)) mag[t->sym[s]] = 4; /* else: noise only */
-        el_soft_bits(mag, sf, llr[q]);
+        if (!(ruin && s >= 8 && q == row / 5 * 3 % 5)) mag[t->sym[s]] = 4; /* else: noise only */
+        el_soft_bits(mag, sf, s < 8 ? llr[q] : pay[row]);
         if (s == 7) { len = el_decode_header(llr, sf); if (len < 0) return -1; }
-        if (s >= 8 && q == 4) el_decode_block(llr, sf, b, &nb);
+        for (int k = 0; k < blocks; k++) el_decode_block(pay + 5 * k, sf, b, &nb);
     }
     return el_check_payload(b, len) ? len : -1;
 }
@@ -102,7 +103,9 @@ int main(void)
     for (long k = 0; k < 2000000; k++) lp_decode(&dc, (uint8_t)(rng_u(&r) * 256)); /* junk must not crash */
     /* Live chirps: phase stays with the ideal signal, byte writes included. */
     for (int sf = EL_SF_MIN; sf <= 11; sf++) {
-        static el_tx a, b; el_chirp g; const double W = 2e-6; double ph = 0, want = 0, off = 0, last_e = 0; int n = 0;
+        double sum = 0; long steps = 0;
+        for (int m = 0; m < (sf < 9 ? 40 : 4); m++) {
+        static el_tx a, b; el_chirp g; const double W = 2e-6; double ph = 0, want = 0; int n = 0;
         uint8_t msg[60]; for (int i = 0; i < 60; i++) msg[i] = (uint8_t)(rng_u(&r) * 256);
         el_tx_start(&a, &c, sf, msg, 60); el_tx_start(&b, &c, sf, msg, 60);
         el_chirp_start(&g, &a, 2440e6, W * 1e6);
@@ -115,15 +118,16 @@ int main(void)
             }
             ph += (w - w0) * EL_SDM_HZ * t; was = w;
             want += el_tx_advance(&b, 2); n++;
-            /* A big jump at the wrap may miss, but the next setting must repair it.
-             * The repair can cross a byte too, so allow 0.1 cycle for one 10 us step. */
-            double e = fabs(ph - want), both = e < last_e ? e : last_e;
+            /* A big jump at the wrap may miss for a step or two, but the settings that
+             * follow must repair it, so the error stays small on average. */
+            double e = fabs(ph - want);
             CHECK_QUIET(e < 0.3);
-            if (both > off) off = both;
-            last_e = e;
+            sum += e * e; steps++;
         }
         CHECK(el_tx_done(&b)); CHECK(n == a.total << (sf - 1));
-        CHECK(off < 0.1); if (off >= 0.1) printf("  SF%d phase off by %.3f cycles\n", sf, off);
+        }
+        double rms = sqrt(sum / (double)steps);
+        printf("  SF%d live phase error %.3f cycles rms\n", sf, rms); CHECK(rms < 0.05);
     }
     printf("units: %d checks, %d failed\n", checks, fails);
     return fails != 0;

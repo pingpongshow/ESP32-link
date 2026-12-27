@@ -3,6 +3,8 @@
 #include <string.h>
 #include <math.h>
 
+#define FORMAT 2 /* 1 sent each block on its own */
+
 void el_modem_default(el_modem_cfg *c)
 {
     c->bw_hz = 200e3f; c->fs_rx_hz = 250e3f; c->fc_hz = 2440e6f; c->max_cfo_hz = 75e3f;
@@ -68,9 +70,22 @@ int el_payload_syms(int sf, int len)
     return (nib + sf - 1) / sf * 5;
 }
 
+int el_spread(int nsym, int s, int *row)
+{
+    /* groups of nearly equal size, so that no small one is left at the end */
+    int blocks = nsym / 5, groups = (blocks + EL_SPREAD - 1) / EL_SPREAD, b = s / 5;
+    int g = (b * groups + groups - 1) / blocks;
+    while (g > 0 && g * blocks / groups > b) g--;
+    while ((g + 1) * blocks / groups <= b) g++;
+    int first = g * blocks / groups, size = (g + 1) * blocks / groups - first;
+    s -= 5 * first;
+    *row = s % size * 5 + s / size;
+    return s == 5 * size - 1 ? size : 0;
+}
+
 void el_header_syms(int sf, int len, uint16_t *out)
 {
-    uint8_t cw[EL_TX_SF_MAX], h[2] = { (uint8_t)len, 1 }; /* 1: format version */
+    uint8_t cw[EL_TX_SF_MAX], h[2] = { (uint8_t)len, FORMAT };
     uint8_t hc = crc8(h, 2);
     int hn[5] = { h[0] & 15, h[0] >> 4, h[1] & 15, hc & 15, hc >> 4 };
     for (int i = 0; i < sf; i++) cw[i] = ham8(i < 5 ? hn[i] : 0x5);
@@ -92,13 +107,19 @@ int el_tx_start(el_tx *t, const el_modem_cfg *c, int sf, const uint8_t *data, in
     for (int i = 0; i < 4; i++) b[len + i] = (uint8_t)(crc >> (8 * i));
     int n = len + EL_CRC_LEN;
     whiten(b, n);
+    uint16_t block[EL_SPREAD * 5];
+    int all = el_payload_syms(sf, len), s = 0, made = 0, row;
     for (int k = 0; k < 2 * n; k += sf) {
         for (int i = 0; i < sf; i++) {
             int q = k + i, v = q < 2 * n ? (b[q / 2] >> (4 * (q & 1))) & 15 : 0x5;
             cw[i] = (uint8_t)(v | parity((unsigned)v) << 4);
         }
-        interleave(cw, sf, 5, t->sym + t->nsym);
-        t->nsym += 5;
+        interleave(cw, sf, 5, block + made); made += 5;
+        int size, e = s; /* send the group once it is complete */
+        while (!(size = el_spread(all, e, &row))) e++;
+        if (made < 5 * size) continue;
+        for (; s <= e; s++) { el_spread(all, s, &row); t->sym[t->nsym++] = block[row]; }
+        made = 0;
     }
     t->total = EL_PREAMBLE + 5 + t->nsym;
     return 0;
@@ -171,7 +192,7 @@ int el_decode_header(float llr[8][EL_SF_MAX], int sf)
         }
     }
     uint8_t h[2] = { (uint8_t)(nib[0] | nib[1] << 4), (uint8_t)nib[2] };
-    if (h[1] != 1 || crc8(h, 2) != (nib[3] | nib[4] << 4)) return -1;
+    if (h[1] != FORMAT || crc8(h, 2) != (nib[3] | nib[4] << 4)) return -1;
     return h[0];
 }
 

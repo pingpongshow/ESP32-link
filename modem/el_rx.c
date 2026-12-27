@@ -307,7 +307,15 @@ static void data(el_rx *r)
     float sg = top + e2(l) + e2(h) - 3 * nb;
     r->sig += sg > 0 ? sg : 0; r->noise += nb; r->power += pw / (float)n;
 
-    el_soft_bits(mag, r->sf, r->llr[r->nsym < EL_HDR_SYMS ? r->nsym : (r->nsym - EL_HDR_SYMS) % 5]);
+    int row = 0, blocks = 0, head = r->nsym < EL_HDR_SYMS;
+    if (!head) blocks = el_spread(r->need - EL_HDR_SYMS, r->nsym - EL_HDR_SYMS, &row);
+    float *soft = head ? r->llr[r->nsym] : r->pay[row];
+    el_soft_bits(mag, r->sf, soft);
+#ifndef NO_WEIGHT
+    /* Trust a symbol less if it came with a lot of noise. */
+    float w = 1.f / (nb + 1e-9f);
+    for (int k = 0; k < r->sf; k++) soft[k] *= w;
+#endif
     if (r->nsym < EL_HDR_SYMS) {
         r->hdr_pk[r->nsym] = (uint16_t)pk;
         r->hdr_hz[r->nsym] = r->cfo + dl * r->cfg.bw_hz / (float)n;
@@ -346,8 +354,8 @@ static void data(el_rx *r)
             r->drift = sl;
         }
         r->need = EL_HDR_SYMS + el_payload_syms(r->sf, r->len);
-    } else if (r->nsym > EL_HDR_SYMS && (r->nsym - EL_HDR_SYMS) % 5 == 0) {
-        el_decode_block(r->llr, r->sf, r->buf, &r->nibbles);
+    } else if (blocks) {
+        for (int k = 0; k < blocks; k++) el_decode_block(r->pay + 5 * k, r->sf, r->buf, &r->nibbles);
         if (r->nsym >= r->need) {
             int ok = el_check_payload(r->buf, r->len);
             el_rx_info in;

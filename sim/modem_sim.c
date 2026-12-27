@@ -73,7 +73,7 @@ static double per_ideal(int sf, double snr_db, int len, int n, uint64_t seed)
     rng_t r; rng_seed(&r, seed);
     el_modem_cfg c; el_modem_default(&c);
     static el_tx t; static float mag[EL_N_MAX];
-    uint8_t d[256], b[300]; float llr[8][EL_SF_MAX];
+    uint8_t d[256], b[300]; float llr[8][EL_SF_MAX], pay[EL_SPREAD * 5][EL_SF_MAX];
     int N = 1 << sf, ok = 0;
     double a = sqrt(pow(10, snr_db / 10) * N);
     for (int k = 0; k < n; k++) {
@@ -85,10 +85,10 @@ static double per_ideal(int sf, double snr_db, int len, int n, uint64_t seed)
                 double x = rng_gauss(&r) * M_SQRT1_2 + (i == t.sym[s] ? a : 0), y = rng_gauss(&r) * M_SQRT1_2;
                 mag[i] = (float)sqrt(x * x + y * y);
             }
-            int q = s < 8 ? s : (s - 8) % 5;
-            el_soft_bits(mag, sf, llr[q]);
+            int row = 0, blocks = s < 8 ? 0 : el_spread(t.nsym - 8, s - 8, &row);
+            el_soft_bits(mag, sf, s < 8 ? llr[s] : pay[row]);
             if (s == 7) good = el_decode_header(llr, sf) == len;
-            if (s >= 8 && q == 4) el_decode_block(llr, sf, b, &nb);
+            for (int i = 0; i < blocks; i++) el_decode_block(pay + 5 * i, sf, b, &nb);
         }
         if (good && el_check_payload(b, len) && !memcmp(b, d, (size_t)len)) ok++;
     }

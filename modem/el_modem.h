@@ -2,7 +2,9 @@
  *
  * Frame:  8 upchirps | 2 sync symbols | 3 downchirps | header | payload
  * Header: 8 symbols, rate 4/8.  Payload: blocks of 5 symbols, rate 4/5, soft
- * decoded, so one badly damaged symbol per block can be repaired. */
+ * decoded, so one badly damaged symbol per block can be repaired. The symbols of
+ * up to EL_SPREAD blocks are sent in turn, so that a burst of interference, such as
+ * a 2 ms Wi-Fi beacon, damages many blocks once and not a few beyond repair. */
 #ifndef EL_MODEM_H
 #define EL_MODEM_H
 #include <stdint.h>
@@ -21,6 +23,7 @@ extern "C" {
 #define EL_CRC_LEN 4
 #define EL_PREAMBLE 8
 #define EL_HDR_SYMS 8
+#define EL_SPREAD 16
 #define EL_MAX_SYMS (EL_HDR_SYMS + 5 * 104) /* SF5, 255 bytes */
 
 typedef struct { float re, im; } el_cf;
@@ -97,7 +100,8 @@ typedef struct {
     /* tracking and decoding */
     float cfo, drift;
     int nsym, need, len;
-    float llr[8][EL_SF_MAX];
+    float llr[8][EL_SF_MAX];             /* header */
+    float pay[EL_SPREAD * 5][EL_SF_MAX]; /* payload, five rows per block */
     uint8_t buf[EL_MAX_PAYLOAD + EL_CRC_LEN + 8];
     int nibbles;
     uint16_t hdr_pk[EL_HDR_SYMS];
@@ -123,6 +127,9 @@ void el_decode_block(float llr[8][EL_SF_MAX], int sf, uint8_t *buf, int *nibbles
 int el_check_payload(uint8_t *buf, int len); /* unwhitens; 1 if intact */
 void el_header_syms(int sf, int len, uint16_t *out);
 int el_payload_syms(int sf, int len);
+/* Where payload symbol s of nsym belongs: *row = 5 * block + place in the block, counted
+ * from the first block of its group. Returns the blocks completed by it, or 0. */
+int el_spread(int nsym, int s, int *row);
 #ifdef __cplusplus
 }
 #endif
