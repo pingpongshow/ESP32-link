@@ -99,6 +99,8 @@ typedef struct {
     int best_bin;
     /* tracking and decoding */
     float cfo, drift;
+    float slide; /* Hz per symbol, measured on the opening chirps */
+    float slip; /* the sender's symbols come this many chips later each time than expected */
     int nsym, need, len;
     float llr[8][EL_SF_MAX];             /* header */
     float pay[EL_SPREAD * 5][EL_SF_MAX]; /* payload, five rows per block */
@@ -107,6 +109,7 @@ typedef struct {
     uint16_t hdr_pk[EL_HDR_SYMS];
     float hdr_hz[EL_HDR_SYMS];
     float sig, noise, power;
+    float crc_cfo; /* frequency offset of the last packet with a good header but a bad CRC */
     /* counters */
     uint32_t n_detect, n_lock, n_header, n_ok, n_crc;
     uint16_t *dbg_sym; /* tests: receives raw symbol decisions */

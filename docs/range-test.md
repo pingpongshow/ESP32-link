@@ -14,6 +14,8 @@ the laptop can start each test.
 - Power the battery board through its USB socket from a power bank. Some power banks switch
   off when little current is drawn; check after a few minutes that it is still on. Never put
   5 V on the 3.3 V pin.
+- Use a fully charged one. A sagging supply can make every answer fade part of the way through:
+  the other board hears it well at first, yet nearly all its answers are lost.
 - Place it upright and high up, away from metal, with nothing over the antenna end.
 - A board that has been restarted is on the default channel, so leave the other one there too.
 - Both need the normal firmware, not serial mode, in the same version.

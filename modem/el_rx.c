@@ -17,6 +17,10 @@ enum { SEARCH, SYNC, LOCK, DATA };
 #define TRK_N 12
 #define TRK_A 0.5f
 #define TRK_B 0.2f
+/* timing loop: how much of each symbol's timing error to correct, and to learn from */
+#define TIME_A 0.3f
+#define TIME_B 0.04f
+#define MAX_PPM 100.f /* clock error beyond what the frequency error tells; crystals are within 40 */
 #define DOWN_MIN 20.f
 #define LOCK_MIN 32.f
 
@@ -260,29 +264,67 @@ static void lock(el_rx *r)
     }
     if (best < LOCK_MIN) { r->pos = r->best_pos + 3 * n * step_of(r, 0); restart(r); return; }
 
-    for (int it = 0; it < 3; it++) { /* refine frequency and timing */
+    /* Refine frequency and timing, and measure how fast the frequency slides: a sender
+     * that is warming up can move a whole bin in five symbols. Each opening symbol gives
+     * one reading, frequency less timing (upchirps) or plus timing (downchirps), and a
+     * least-squares fit gives all three. Later rounds reach further back.
+     * The two sync symbols are left out: when the timing is half a chip off, the two
+     * sides of the jump inside them cancel, and they read wrong. The slide is
+     * held towards zero, more so with short symbols, where it is far too small to see. */
+    float slide = 0, hold = 1024.f / (float)n;
+    hold = 0.5f * hold * hold * hold * hold;
+    for (int it = 0; it < 3; it++) {
         double sp = step_of(r, bc * hz);
-        float num[2] = {0, 0}, den[2] = {1e-9f, 1e-9f};
-        for (int j = -4; j < 3; j++) {
-            int down = j >= 0, b = j == -2 ? s1 : j == -1 ? s2 : 0;
-            take(r, bpos + j * n * sp, bc * hz);
+        float A[3][4] = { { 0 } }, ws = 1e-9f;
+        for (int j = -6 - 2 * it; j < 3; j++) {
+            if (j == -2) j = 0;
+            int down = j >= 0, b = 0;
+            double at = bpos + j * n * sp;
+            if (at - EL_TAPS < (double)(r->wr - EL_RING)) continue; /* no longer there */
+            take(r, at, (bc + slide * (float)j) * hz);
             el_cf l = one_bin(r, down, b - 1), m = one_bin(r, down, b), h = one_bin(r, down, b + 1);
             el_cf nu = { l.re - h.re, l.im - h.im };
             el_cf de = { 2 * m.re - l.re - h.re, 2 * m.im - l.im - h.im };
-            num[down] += nu.re * de.re + nu.im * de.im;
-            den[down] += e2(de);
+            float w = e2(de), y = (nu.re * de.re + nu.im * de.im) / (w + 1e-9f);
+            if (y > 1) y = 1; else if (y < -1) y = -1;
+            float v[4] = { 1, down ? 1.f : -1.f, (float)j, y };
+            for (int i = 0; i < 3; i++) for (int k = 0; k < 4; k++) A[i][k] += w * v[i] * v[k];
+            ws += w;
         }
-        float u = num[0] / den[0], v = num[1] / den[1];
-        if (u > 1) u = 1; else if (u < -1) u = -1;
-        if (v > 1) v = 1; else if (v < -1) v = -1;
-        bc += 0.5f * (u + v);
-        bpos += 0.5f * (v - u) * sp;
+        ws /= 7 + 2 * (float)it;
+        A[0][0] += 1e-3f * ws; A[1][1] += 1e-3f * ws;
+        A[2][2] += hold * ws; A[2][3] -= hold * ws * slide;
+        for (int i = 0; i < 3; i++) for (int k = i + 1; k < 3; k++) {
+            float f = A[k][i] / A[i][i];
+            for (int q = i; q < 4; q++) A[k][q] -= f * A[i][q];
+        }
+        float ds = A[2][3] / A[2][2], dt = (A[1][3] - A[1][2] * ds) / A[1][1];
+        bc += (A[0][3] - A[0][1] * dt - A[0][2] * ds) / A[0][0];
+        bpos += dt * sp; slide += ds;
     }
-    r->cfo = bc * hz; r->drift = 0;
+    r->cfo = (bc + 3 * slide) * hz; r->drift = r->slide = slide * hz; r->slip = 0;
     r->pos = bpos + 3 * n * step_of(r, r->cfo);
     r->nsym = 0; r->need = EL_HDR_SYMS; r->len = -1; r->nibbles = 0;
     r->sig = r->noise = r->power = 0;
     r->state = DATA;
+}
+
+/* How late the symbol came, in chips. An upchirp jumps from its top back to the bottom
+ * part of the way through. If it is off in time, the phase jumps there too, by one turn
+ * per chip. */
+static float off_time(const el_rx *r, int pk)
+{
+    int n = r->n, w = n - pk;
+    if (w < n / 8 || w > n - n / 8) return 0;
+    el_cf a = { 0, 0 }, b = a, t = { 1, 0 }, s = { cosf(TWO_PI * (float)pk / (float)n), -sinf(TWO_PI * (float)pk / (float)n) };
+    for (int k = 0; k < n; k++) {
+        el_cf v = mul(r->mix[k], t);
+        if (k < w) { a.re += v.re; a.im += v.im; } else { b.re += v.re; b.im += v.im; }
+        t = mul(t, s);
+        if ((k & 255) == 255) { float g = 1.5f - 0.5f * e2(t); t.re *= g; t.im *= g; }
+    }
+    el_cf c = mulc(b, a);
+    return atan2f(c.im, c.re) / TWO_PI;
 }
 
 static void data(el_rx *r)
@@ -290,7 +332,7 @@ static void data(el_rx *r)
     int n = r->n, pk = 0;
     float top = 0, sum = 0, *mag = r->acc;
     float pw = take(r, r->pos, r->cfo);
-    for (int k = 0; k < n; k++) r->x[k] = mulc(r->x[k], r->ref[k]);
+    for (int k = 0; k < n; k++) r->mix[k] = r->x[k] = mulc(r->x[k], r->ref[k]); /* mix is free until the next take() */
     fft(r, r->x);
     for (int k = 0; k < n; k++) {
         float e = e2(r->x[k]);
@@ -322,8 +364,19 @@ static void data(el_rx *r)
     }
     if (r->dbg_sym) r->dbg_sym[r->nsym] = (uint16_t)pk;
     r->nsym++;
-    r->pos += n * step_of(r, r->cfo);
-    float hz = r->cfg.bw_hz / (float)n;
+    float hz = r->cfg.bw_hz / (float)n, late = off_time(r, pk);
+    /* A symbol under a Wi-Fi burst says nothing about timing. */
+    float usual = r->noise / (float)r->nsym;
+    if (nb > usual) late *= usual / nb;
+    /* The peak shows frequency less timing. What was timing has so far been taken for
+     * frequency, so give it back. */
+    r->pos += (n + r->slip + TIME_A * late) * step_of(r, r->cfo);
+    r->cfo += TIME_A * late * hz;
+    /* The header's readings are compared later, so keep them all on the same footing. */
+    if (r->nsym <= EL_HDR_SYMS) for (int k = 0; k < r->nsym; k++) r->hdr_hz[k] += TIME_A * late * hz;
+    r->slip += TIME_B * late;
+    float most = MAX_PPM * 1e-6f * (float)n;
+    if (r->slip > most) r->slip = most; else if (r->slip < -most) r->slip = -most;
     /* Follow quickly at first to learn the drift rate, then smooth more. */
     float q = r->nsym <= TRK_N ? 1.f : (float)TRK_N / (float)r->nsym, g = TRK_A * q;
     if (g < TRK_B) g = TRK_B;
@@ -336,22 +389,22 @@ static void data(el_rx *r)
         r->n_header++;
         /* The header is now known exactly, so use it as a pilot: fit a line to
          * the true frequency at each symbol. This also undoes tracking that
-         * settled one bin away from the truth. The slope is held back a little
-         * because eight symbols measure it poorly. */
+         * settled one bin away from the truth. The slope is held towards
+         * the one from the opening because eight symbols measure it poorly. */
         uint16_t hs[EL_HDR_SYMS];
         float c = 0, sx = 0, sy = 0, xx = 0, xy = 0;
         el_header_syms(r->sf, r->len, hs);
         for (int k = 0; k < EL_HDR_SYMS; k++) {
             int e = ((r->hdr_pk[k] - hs[k] + n / 2) & (n - 1)) - n / 2;
             if (e < -2 || e > 2) continue; /* a wrong decision, not an offset */
-            float y = r->hdr_hz[k] + (float)e * hz;
+            float y = r->hdr_hz[k] + (float)e * hz - r->slide * (float)k;
             c += 1; sx += (float)k; sy += y; xx += (float)(k * k); xy += (float)k * y;
         }
         if (c >= 5) {
             float mx = sx / c, my = sy / c;
             float sl = (xy - c * mx * my) / (xx - c * mx * mx + 15.f);
-            r->cfo = my + sl * ((float)EL_HDR_SYMS - mx);
-            r->drift = sl;
+            r->cfo = my + sl * ((float)EL_HDR_SYMS - mx) + r->slide * (float)EL_HDR_SYMS;
+            r->drift = r->slide + sl;
         }
         r->need = EL_HDR_SYMS + el_payload_syms(r->sf, r->len);
     } else if (blocks) {
@@ -364,7 +417,7 @@ static void data(el_rx *r)
             in.level_db = 10 * log10f(r->power / (float)r->nsym / (127.f * 127.f) + 1e-12f);
             restart(r);
             if (ok) { r->n_ok++; if (r->cb) r->cb(r->user, r->buf, r->len, &in); }
-            else r->n_crc++;
+            else { r->n_crc++; r->crc_cfo = r->cfo; }
         }
     }
 }

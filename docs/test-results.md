@@ -35,6 +35,31 @@ At 2450 MHz unless stated, automatic levels.
 With an earlier version, not repeated since: messages at 2415 and 2425 MHz, delivery 1.7 s
 after a 6 s fade, and a host that stops reading for 25 s (3 of 3, nothing lost).
 
+## Through walls, about 6 m
+
+Weakest drive, 2450 MHz, ESP32-S3 with the computer and an original ESP32 answering. Two runs:
+
+| Level | Answered, of 20 | Heard by the S3 | Heard by the ESP32 |
+|---|---|---|---|
+| SF10 | 19, 17 | -6 dB | 14 to 15 dB |
+| SF9 | 20, 17 | -6 dB | 14 dB |
+| SF8 | 20, 20 | -6 dB | 13 dB |
+| SF7 | 20, 19 | -6 dB | 11 dB |
+| SF6 | 11, 13 | -6 dB | 10 dB |
+| SF5 | 6, 10 | -0.5 to -3 dB | 7 dB |
+
+The ESP32's answers are the weak side. An earlier version got 2 or 3 of 20 at SF10 and none
+above. Three things were found and changed:
+
+- **Clock:** the ESP32's symbols came about 30 ppm slow, though its frequency showed only 12.
+  The receiver now measures timing by itself.
+- **Wi-Fi:** strong Wi-Fi nearby overloaded the S3's sensitive amplifier on every channel. It
+  now avoids that amplifier when noise comes in bursts.
+- **Supply:** on battery, the ESP32's answers sometimes faded by some 14 dB inside each packet
+  and slid in frequency. The good runs above were on a mains supply. The receiver now follows
+  the slide, but nothing can recover a signal that fades away. The battery is the likely
+  cause, not a proven one.
+
 ## Wi-Fi
 
 Long SF5 packets were being lost in one direction. Each damaged packet had one burst of

@@ -96,6 +96,9 @@ typedef struct {
     int rx_have, rx_done, rx_off;
     uint8_t rx[EL_MSG_MAX];
     float trim, target_trim;
+    float hint;              /* the other end's offset, from a damaged packet */
+    uint32_t t_hint, t_trim; /* when that came, and when trim was last confirmed */
+    int hinted, trimmed;     /* trimmed: 1 = by damaged packets only, 2 = by a good one */
     uint8_t rx_errs;
     el_link_status st;
     uint8_t pkt[256];
@@ -115,6 +118,9 @@ void el_link_get_status(const el_link *l, el_link_status *s);
 void el_link_poll(el_link *l, uint32_t now_ms); /* call every few ms */
 void el_link_rx(el_link *l, const uint8_t *d, int len, float snr_db, float level_db, float cfo_hz);
 void el_link_tx_done(el_link *l);
+/* A packet arrived with a good header but damaged. Its frequency is still right, and
+ * following it gains the 2 to 3 dB that may be all that is missing. */
+void el_link_damaged(el_link *l, float cfo_hz);
 
 int el_rate_sf(int rate);
 uint32_t el_call_pack(const char *s); /* 0 if not valid */

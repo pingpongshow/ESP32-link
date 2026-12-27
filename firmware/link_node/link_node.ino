@@ -49,6 +49,8 @@ void app_poll(uint32_t now) {
     node.room = port_room;
     ready = true;
   }
+  static uint32_t damaged;
+  if (R.rx->n_crc != damaged) { damaged = R.rx->n_crc; el_link_damaged(&node.link, R.rx->crc_cfo); }
   uint8_t b[256];
   int n = min((int)sizeof b, el_node_space(&node));
   n = SERIAL_MODE ? port_read(b, n) : PORT.readBytes(b, min(PORT.available(), n));

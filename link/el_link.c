@@ -25,6 +25,9 @@ static const float NEED[EL_RATES] = { -18.5f, -15.7f, -12.8f, -10.3f, -7.5f, -4.
 #define MEET_FRAG 16    /* short calls while looking for the other end */
 #define MEET_MS 2500    /* listen this long at each meeting rate: longer than a call at both */
 #define FORGET_MS 60000 /* silence after which the other end may be another board */
+#define TRIM_MS 60000   /* keep following a frequency for this long after it was last heard */
+#define HINT_MS 10000   /* two damaged packets this close together must agree ... */
+#define HINT_HZ 1500    /* ... to within this */
 #define CUT_MIN 24
 #define HOLD_MIN 3
 #define HOLD_MAX 48
@@ -130,7 +133,7 @@ int el_link_set_limits(el_link *l, int slow, int fast)
     return 0;
 }
 
-void el_link_set_channel(el_link *l, float hz) { l->cfg.freq_hz = hz; l->trim = l->target_trim = 0; listen(l); }
+void el_link_set_channel(el_link *l, float hz) { l->cfg.freq_hz = hz; l->trim = l->target_trim = 0; l->trimmed = l->hinted = 0; listen(l); }
 
 static int clamp(const el_link *l, int r) /* what both ends can hear comes first */
 { r = r < l->cfg.slow ? l->cfg.slow : r > l->cfg.fast ? l->cfg.fast : r; return r < home(l) ? home(l) : r; }
@@ -192,11 +195,12 @@ static void failed(el_link *l, int rate)
 static void go_home(el_link *l)
 {
     if (l->fresh && l->losses >= 2 && l->rate > home(l)) failed(l, l->old_rate > l->rate ? l->old_rate : l->rate);
-    int r = home(l), moved = l->rate != r || l->trim != 0;
+    float keep = l->trimmed && !after(l->now, l->t_trim + TRIM_MS) ? l->target_trim : 0;
+    int r = home(l), moved = l->rate != r || l->trim != keep;
     if (l->fresh) l->st.recoveries++;
     l->fresh = 0; l->proposed = -1; l->prove_by = 0; l->old_rate = r;
     l->good_run = l->losses = 0;
-    l->trim = l->target_trim = 0;
+    l->trim = l->target_trim = keep; if (!keep) l->trimmed = 0;
     l->rate = r; l->t_turn = l->now + MEET_MS;
     l->last_ok = l->last_try = l->now;
     if (moved) listen(l);
@@ -321,6 +325,18 @@ static void heard_peer(el_link *l, float snr, float level, float cfo, uint32_t s
     l->prove_by = 0;
     /* The offset left after retuning; correct it once it is worth the retune. */
     if (l->cfg.retune && (cfo > 2000 || cfo < -2000)) l->target_trim = l->trim + cfo;
+    l->t_trim = l->now; l->trimmed = 2; l->hinted = 0;
+}
+
+void el_link_damaged(el_link *l, float cfo)
+{
+    float at = l->trim + cfo, d = at - l->hint;
+    int same = l->hinted && !after(l->now, l->t_hint + HINT_MS) && d < HINT_HZ && d > -HINT_HZ;
+    l->hint = at; l->t_hint = l->now; l->hinted = 1;
+    if (!l->cfg.retune || l->trimmed == 2 || !same || (cfo < 2000 && cfo > -2000)) return;
+    if (l->state != IDLE && l->state != WAIT_ACK) return;
+    l->trim = l->target_trim = at; l->t_trim = l->now; l->trimmed = 1; l->hinted = 0;
+    listen(l);
 }
 
 void el_link_rx(el_link *l, const uint8_t *d, int len, float snr, float level, float cfo)

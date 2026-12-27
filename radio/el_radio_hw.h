@@ -89,6 +89,7 @@ static struct {
     int gain, gain_min, gain_max, gain_hold, att, sf;
     volatile int scale_hold;     /* measuring: a fixed scale from sample to 8 bits, 0 = automatic */
     const int8_t *noise;         /* measuring: 4096 values added to what the modem gets, or NULL */
+    int low;                     /* 1: staying below the sensitive amplifier, see pick_stage() */
     volatile int32_t level;      /* smoothed |I| + |Q|, clipping starts near 16000 */
     float write_us;
     double tx_hz, tuned_hz;
@@ -256,6 +257,7 @@ static void radio_tune(double hz)
     sdm_full(R.rx_word);
     R.cmd = 0;
 }
+static int after_ms(uint32_t a, uint32_t b) { return (int32_t)(a - b) >= 0; }
 static int radio_sending(void) { return R.cmd == 1 || R.sent; }
 static void radio_listen(int sf, float offset_hz)
 {
@@ -294,9 +296,44 @@ static int radio_send(int sf, const uint8_t *d, int len)
 
 static void radio_got(void *, const uint8_t *d, int len, const el_rx_info *i) { app_packet(d, len, i); }
 
+/* Above gain 42 an ESP32-S3 uses a more sensitive first amplifier. Strong Wi-Fi nearby
+ * overloads it, on every channel, and the bursts bury all but the shortest packets.
+ * Below, the bursts nearly vanish but our signal is some 9 dB weaker. So when the noise
+ * comes in bursts, listen for a while with each and keep the one where the noise is lower
+ * compared with a signal. Returns the gain to use. Called once a millisecond. */
+#define R_LOW 40      /* the highest gain used without that amplifier */
+#define R_HIGH 48     /* the lowest used with it */
+#define R_LOOK 310    /* ms: three Wi-Fi beacons */
+#define R_AGAIN 20000 /* ms between comparisons ... */
+#define R_SOON 3000   /* ... or this, while using the sensitive one among bursts */
+static int pick_stage(uint32_t now, int32_t lv, int busy)
+{
+    static uint32_t n, sum, floor_ = ~0u, next = 2000;
+    static int trying, was;
+    static float before;
+    if (R.gain_hold) { n = sum = 0; floor_ = ~0u; trying = 0; return R.gain; }
+    n++; sum += (uint32_t)lv; if ((uint32_t)lv < floor_) floor_ = (uint32_t)lv;
+    if (n < R_LOOK || busy) return R.gain;
+    float mean = (float)sum / n;
+    int bursts = mean > 4.f * (floor_ + 1), g = R.gain;
+    n = sum = 0; floor_ = ~0u;
+    if (trying) {
+        int hi = was > g ? was : g; /* one of the two is R_LOW */
+        float high = R.low ? before : mean, low = R.low ? mean : before; /* R.low is the one just tried */
+        float signal = powf(10.f, (hi - R_LOW + 1) / 20.f); /* how much stronger a signal is at the high one */
+        trying = 0;
+        R.low = high > 1.5f * signal * low;
+        next = now + (R.low ? R_AGAIN : R_SOON);
+        return R.low ? R_LOW : hi;
+    }
+    if (!after_ms(now, next) || (!R.low && (!bursts || g < R_HIGH))) return g;
+    before = mean; was = g; trying = 1; R.low = !R.low;
+    return R.low ? R_LOW : R_HIGH;
+}
+
 static void radio_core0(void *)
 {
-    uint32_t polled = 0, loud = 0, moved = 0;
+    uint32_t polled = 0, loud = 0, moved = 0, looked = 0;
     for (;;) {
         uint32_t now = millis();
         if (now != polled) { polled = now; app_poll(now); }
@@ -306,9 +343,14 @@ static void radio_core0(void *)
         int32_t lv = R.level;
         int busy = rx_busy(), g = R.gain;
         if (lv > 3000) loud = now;
+        if (now != looked && !radio_sending()) {
+            looked = now;
+            int s = pick_stage(now, lv, busy);
+            if (s != g) { R.gain = g = s; moved = loud = now; rom_rx_gain_force(1, g); }
+        }
         if (!R.gain_hold && !radio_sending() && now - moved > 1) {
             if (lv > 7000 && (R.sf <= 2 ? !busy : R.rx->state < 3) /* no packet data yet */ && g > R.gain_min) g -= lv > 11000 ? 16 : 8;
-            else if (!busy && now - loud > 10000 && g < R.gain_max) { g += 8; loud = now; }
+            else if (!busy && now - loud > 10000 && g < (R.low ? R_LOW : R.gain_max)) { g += 8; loud = now; }
             if (g < R.gain_min) g = R.gain_min;
             if (g != R.gain) { R.gain = g; moved = now; rom_rx_gain_force(1, g); }
         }

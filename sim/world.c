@@ -69,7 +69,9 @@ void world_step(world *w)
             }
             if (hear) b[n] = rxsim_next(&s->fe, i, q);
         }
+        uint32_t bad = s->rx.n_crc;
         if (hear) el_rx_push(&s->rx, b, 250);
+        if (s->rx.n_crc != bad) el_link_damaged(&s->node.link, s->rx.crc_cfo);
     }
     w->ms++;
     for (int k = 0; k < 2; k++) {

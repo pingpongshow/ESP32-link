@@ -44,6 +44,7 @@ makes the ready-to-flash files that go with a release, in `build-release/`.
 |---|---|
 | `units` | Coding, framing, names, transmit phase, longest packet at every level |
 | `timing_sf5` to `timing_sf11` | Packets that start at any moment; long packets through a Wi-Fi beacon |
+| `drift` | A sender whose clock is off, or whose frequency slides during the packet |
 | `level_sf...`, `sensitivity` | Signal needed at each level, against an ideal receiver |
 | `link` | Two stations: weak signals, fades, interference, mixed boards, restarts, flow control |
 | `ports` | A real file through `linkctl` and two simulated modems |
