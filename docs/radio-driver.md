@@ -16,8 +16,8 @@ synthesiser under it 100,000 times a second, in steps of 458 Hz, to draw the chi
   cancel, and what is left is carried into the next step (`radio/el_chirp.h`).
 - Rounding is carried forward too, so phase errors never build up.
 - Drive is the tone generator's attenuation. It starts at 120, the weakest, and
-  `linkctl power` lowers it by up to 60 (`DRIVE_MAX`). What each step adds in dB has not
-  been measured. **Never go above
+  `linkctl power` lowers it by up to 60 (`DRIVE_MAX`). On an original ESP32
+  each step added about 0.23 dB, 14 dB in all; the S3 has not been measured. **Never go above
   120:** the value wraps, and 136 to 248 are far louder.
 - Different chips do not send the same power at the same setting. Against Wi-Fi's nominal
   2 dBm the test boards gave roughly -14 dBm (original ESP32) and +8 to +12 dBm (S3). These

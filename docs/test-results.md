@@ -60,6 +60,17 @@ above. Three things were found and changed:
   the slide, but nothing can recover a signal that fades away. The battery is the likely
   cause, not a proven one.
 
+### Raising the ESP32's drive
+
+2449.7 MHz, SF10, with the ESP32 in a weaker position than above. The S3 stayed at the weakest.
+
+| Steps above the weakest | 0 | 8 | 16 | 24 | 32 | 44 | 60 |
+|---|---|---|---|---|---|---|---|
+| Heard by the S3, dB | -17.1 | -15.1 | -13.3 | -11.3 | -9.5 | -5.9 | -3.4 |
+| Packets answered | 8 of 81 | 8 of 11 | 8 of 10 | 8 of 9 | 8 of 8 | 8 of 8 | 8 of 8 |
+
+At 60 steps, of 20 packets: SF10 18, SF9 19, SF8 18, SF7 20, SF6 14, SF5 14.
+
 ## Wi-Fi
 
 Long SF5 packets were being lost in one direction. Each damaged packet had one burst of
