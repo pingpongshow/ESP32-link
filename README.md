@@ -66,6 +66,7 @@ build/linkctl PORT status
 | [Getting started](docs/getting-started.md) | Building, flashing, first messages, choosing a channel, problems |
 | [Command line](docs/linkctl.md) | Every `linkctl` command |
 | [Host library](docs/host-library.md) | Using the modem from your own C or Arduino program |
+| [Range test](docs/range-test.md) | Measuring reach with one board on a battery |
 | [Serial mode](docs/serial-mode.md) | Plain bytes in and out, wiring, flow control |
 | [How it works](docs/how-it-works.md) | Modem, link, speed control, recovery, packet formats |
 | [Radio driver](docs/radio-driver.md) | How the chip's radio is used, and porting to other radios |

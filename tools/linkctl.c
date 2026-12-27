@@ -91,12 +91,91 @@ static int level(const char *s) /* sf11 to sf5, or slow, medium, fast */
     return !strcmp(s, "slow") ? LINK_SLOW : !strcmp(s, "medium") ? LINK_MEDIUM : !strcmp(s, "fast") ? LINK_FAST : 99;
 }
 
+/* Range test. The other board needs no computer: every board answers by itself, and says
+ * how well it heard us. Each level is held in turn, and packets are counted from the
+ * modem's own counters, because the link hides losses by sending again. */
+#define PROBES 20
+#define LEVEL_MS 20000
+#define CONTACT_MS 20000
+static uint32_t ms(void) { struct timespec t; clock_gettime(CLOCK_MONOTONIC, &t); return (uint32_t)(t.tv_sec * 1000 + t.tv_nsec / 1000000); }
+static int asked;
+static int watch(link_t *l, link_status_t *s) /* keep one message waiting; read the counters */
+{
+    for (uint32_t t = ms(); ms() - t < 40 && !l->dead;) idle(l);
+    if (sent_ok + sent_bad >= asked) { int r = link_send(l, "range test", 10, 1); if (r > 0) asked++; else if (r != LINK_ERR_FULL) return r; }
+    return link_get_status(l, s);
+}
+static int spot(link_t *l, const char *name, FILE *csv)
+{
+    link_status_t a, b; int r = link_set_auto(l, LINK_SF11, LINK_SF5);
+    char when[32]; time_t now = time(0); strftime(when, sizeof when, "%Y-%m-%d %H:%M:%S", localtime(&now));
+    if (r || (r = watch(l, &a))) return r;
+    uint32_t t = ms(), heard = a.received;
+    do if ((r = watch(l, &b))) return r; while (b.received == heard && ms() - t < CONTACT_MS);
+    if (b.received == heard) {
+        printf("  no contact in %d s\n", CONTACT_MS / 1000);
+        if (csv) { fprintf(csv, "%s,\"%s\",none,0,0,,,\n", when, name); fflush(csv); }
+        return 0;
+    }
+    printf("  level  answered   heard here  heard there\n");
+    for (int k = b.slowest; k <= LINK_SF5; k++) {
+        if ((r = link_set_rate(l, k)) || (r = link_get_status(l, &a))) return r;
+        int sent = 0, got = 0; double here = 0, there = 0, level = 0;
+        for (t = ms(); sent < PROBES && ms() - t < LEVEL_MS; a = b) {
+            if ((r = watch(l, &b))) return r;
+            if (a.rate != k) continue; /* on its way to this level, or lost it */
+            int n = sent || b.sent != a.sent ? (int)(b.received - a.received) : 0; /* not an answer from before */
+            sent += (int)(b.sent - a.sent); got += n;
+            here += n * b.snr_db; there += n * b.peer_snr_db; level += n * b.level_db;
+        }
+        /* the last packet's answer may still be on its way */
+        for (t = ms(); got < sent && a.rate == k && ms() - t < 2000; a = b) {
+            if ((r = watch(l, &b))) return r;
+            int n = b.received != a.received;
+            got += n; here += n * b.snr_db; there += n * b.peer_snr_db; level += n * b.level_db;
+            if (n || b.sent != a.sent) break;
+        }
+        if (got > sent) got = sent;
+        if (got) printf("  SF%-4d %3d of %-3d %8.1f dB  %8.1f dB\n", 11 - k, got, sent, here / got, there / got);
+        else printf("  SF%-4d %3d of %-3d         -            -\n", 11 - k, got, sent);
+        fflush(stdout);
+        if (csv) {
+            fprintf(csv, "%s,\"%s\",SF%d,%d,%d,", when, name, 11 - k, sent, got);
+            if (got) fprintf(csv, "%.1f,%.1f,%.1f\n", here / got, there / got, level / got); else fprintf(csv, ",,\n");
+            fflush(csv);
+        }
+        if (!got) { if (k < LINK_SF5) printf("  faster levels skipped\n"); break; }
+    }
+    return link_set_auto(l, LINK_SF11, LINK_SF5);
+}
+static int range_test(link_t *l, const char *path)
+{
+    FILE *csv = 0; char name[100]; int r = 0;
+    link_on_receive(l, 0, 0);
+    if (path) {
+        if (!(csv = fopen(path, "a"))) { fprintf(stderr, "%s: %s\n", path, strerror(errno)); return 1; }
+        fseek(csv, 0, SEEK_END);
+        if (!ftell(csv)) fprintf(csv, "time,spot,level,sent,answered,snr_here_db,snr_there_db,level_db\n");
+    }
+    printf("Stand still at each spot. A test takes about half a minute.\n");
+    while (!r && !l->dead) {
+        printf("name of this spot, such as \"50 m\" (q to stop): "); fflush(stdout);
+        if (!fgets(name, sizeof name, stdin)) break;
+        name[strcspn(name, "\r\n")] = 0;
+        if (!strcmp(name, "q")) break;
+        for (char *p = name; *p; p++) if (*p == '"') *p = '\'';
+        r = spot(l, name, csv);
+    }
+    if (csv) fclose(csv);
+    return l->dead ? LINK_ERR_IO : r;
+}
+
 int main(int ac, char **av)
 {
     if (ac < 3) {
         fprintf(stderr, "usage: linkctl PORT command\n"
             "  status | send TEXT | listen | chat\n  sendfile FILE | recvfile [FOLDER]\n"
-            "  rate LEVEL | auto [SLOWEST FASTEST] | channel MHZ\n  levels: sf11 (slowest, longest reach) sf10 sf9 sf8 sf7 sf6 sf5\n");
+            "  rangetest [RESULTS.csv]\n  rate LEVEL | auto [SLOWEST FASTEST] | channel MHZ\n  levels: sf11 (slowest, longest reach) sf10 sf9 sf8 sf7 sf6 sf5\n");
         return 2;
     }
     link_t *l = link_open(av[1]); const char *c = av[2]; int r = 0;
@@ -124,6 +203,7 @@ int main(int ac, char **av)
         r = l->dead ? LINK_ERR_IO : 0;
     } else if (!strcmp(c, "sendfile") && ac > 3) return send_file(l, av[3]);
     else if (!strcmp(c, "recvfile")) { if (ac > 3) dir = av[3]; link_on_receive(l, on_file, 0); while (!done && !l->dead) idle(l); return failed || !done; }
+    else if (!strcmp(c, "rangetest")) r = range_test(l, ac > 3 ? av[3] : 0);
     else if (!strcmp(c, "rate") && ac > 3) r = link_set_rate(l, level(av[3]));
     else if (!strcmp(c, "auto")) r = ac > 4 ? link_set_auto(l, level(av[3]), level(av[4])) : link_set_auto(l, LINK_SF11, LINK_SF5);
     else if (!strcmp(c, "channel") && ac > 3) r = link_set_channel(l, (uint32_t)(atof(av[3]) * 1e6 + 0.5));

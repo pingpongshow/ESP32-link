@@ -10,6 +10,7 @@
 | `sendfile FILE` | Sends a file |
 | `recvfile [FOLDER]` | Waits for one file, checks it, and saves it in FOLDER (default: here) |
 | `status` | Shows level, signal, frequency offset and counters |
+| `rangetest [RESULTS.csv]` | Measures every level at each spot you name; see [Range test](range-test.md) |
 | `rate LEVEL` | Holds one level: `sf11` (slowest, longest reach) to `sf5` |
 | `auto [SLOWEST FASTEST]` | Automatic, optionally within limits, such as `auto sf10 sf7` |
 | `channel MHZ` | Changes channel; do the same on the other board |
