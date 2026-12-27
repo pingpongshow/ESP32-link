@@ -49,7 +49,7 @@ typedef struct {
     int home;                /* the slowest this board can receive: 0 or EL_MEET */
     uint32_t recover_ms;
     uint32_t give_up_ms;     /* drop a message after this long */
-    uint32_t turnaround_ms;  /* transmit to receive, measured in stage 2 */
+    uint32_t turnaround_ms;  /* transmit to receive, with some to spare */
     int retune;              /* follow the other end's frequency */
 } el_link_cfg;
 

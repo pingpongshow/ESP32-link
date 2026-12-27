@@ -26,7 +26,7 @@ void ram_txcal_work_mode(void);            // back to normal
 
 #define SDM_STEP_HZ (40e6 * 0.75 / 65536)  // 457.76 Hz, 40 MHz crystal
 static const double CENTRE = 2440e6;
-static int att = 80;      // larger should be weaker (not yet measured), 0 to 120
+static int att = 80;      // larger is weaker up to 120; above that it wraps and is far louder
 static float write_us;    // time for one frequency change
 static el_tx tx;
 static uint32_t *words;

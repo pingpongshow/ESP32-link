@@ -1,4 +1,4 @@
-/* Stage 1 measurements.  modem_sim [quick|full]
+/* Modem measurements.  modem_sim [quick|full]
  * "Ideal" is the same coding with perfect timing and frequency and no filter,
  * so the gap to it is what this receiver loses. */
 #include "channel.h"
@@ -224,6 +224,6 @@ int main(int ac, char **av)
         int d = (int)(v[J_NOISE + k] / 1000), p = (int)fmod(v[J_NOISE + k], 1000);
         printf("  SF%d %d false starts, %d false packets", sfs[k], d, p); bad += p;
     }
-    printf("\n\nStage 1 gate (retuned rows within 2 dB of ideal and meeting the plan's SNR): %s\n", bad ? "FAIL" : "PASS");
+    printf("\n\nCheck (retuned rows within 2 dB of ideal and meeting the SNR wanted): %s\n", bad ? "FAIL" : "PASS");
     return bad != 0;
 }
