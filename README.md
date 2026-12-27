@@ -6,7 +6,7 @@ LoRa chip, no Wi-Fi network and no pairing.
 
 > **Experimental.** The radio driver uses undocumented functions and registers of the
 > chip, and works only with the Arduino ESP32 core 2.0.x. A two-way link works on a bench.
-> **Range and transmit power have not been measured.** Read [Before you transmit](#before-you-transmit).
+> **Tested only indoors, to about 6 m through walls. Longer range and transmit power have not been measured.** Read [Before you transmit](#before-you-transmit).
 
 ## What it does
 

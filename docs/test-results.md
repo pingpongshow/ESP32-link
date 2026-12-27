@@ -1,8 +1,8 @@
 # Test results
 
 Measured in December 2026 with one ESP32-S3 and one original ESP32 (WROOM-32) close
-together on a bench, at the weakest drive. Only one board of each kind was tested. **Range
-and transmit power are not measured.**
+together on a bench, at the weakest drive, except where stated. Only one board of each kind
+was tested. **Range beyond about 6 m through walls, and transmit power, are not measured.**
 
 ## Every level, one way
 
@@ -114,7 +114,7 @@ worst 3.6 s.
 
 ## Not tested
 
-- Range, transmit power, and the spectrum actually occupied.
+- Range beyond about 6 m through walls, transmit power, and the spectrum actually occupied.
 - SF11 in the link over the air, which needs two ESP32-S3s.
 - More than one board of each kind; other ESP32 models.
 - Temperature, movement, and long unattended running.
