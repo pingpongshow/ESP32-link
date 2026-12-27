@@ -279,13 +279,47 @@ static void s_bursts(void)
     printf("    %.1f and %.1f kbit/s\n", 240e3 / fit, 240e3 / t);
     CHECK(E[0].oks == 60 && E[1].oks == 60 && W.s[0].node.link.st.recoveries < 3); clean(0); clean(1);
 }
+static void station_id(int k, const char *call, int most)
+{ el_link_cfg *c = &W.s[k].node.link.cfg; strcpy(c->station, call); c->drive_max = most; }
+static void s_station(void)
+{   /* call signs in plain text, and setting the drive at both ends */
+    link_status_t s;
+    setup(34, -10, 9, -5, 0, 0);
+    CHECK(link_set_drive(&E[0].l, 0, 255) == 0 && link_set_drive(&E[0].l, 1, 255) == LINK_ERR_VALUE);
+    until_sent(0, 2, 30, 20000); run(40000); CHECK(!W.s[0].ids && !W.s[1].ids); /* no call sign, nothing sent */
+    station_id(0, "", 60); CHECK(!link_set_drive(&E[0].l, 20, 255) && W.s[0].drive == 20); /* own drive needs none */
+    CHECK(link_set_drive(&E[0].l, 255, 8) == LINK_ERR_VALUE);
+
+    station_id(0, "N0CALL", 60); station_id(1, "N0CALL", 40);
+    until_sent(0, 2, 30, 20000); CHECK(W.s[0].ids == 1);
+    run(25000); printf("    after a short talk: %d and %d identifications\n", W.s[0].ids, W.s[1].ids);
+    CHECK(W.s[0].ids == 2 && W.s[1].ids >= 1 && W.s[1].ids <= 2);
+    int a = W.s[0].ids, b = W.s[1].ids; run(60000); CHECK(W.s[0].ids == a && W.s[1].ids == b); /* then silence */
+
+    CHECK(!link_set_drive(&E[0].l, 12, 24)); run(8000);
+    CHECK(W.s[0].drive == 12 && W.s[1].drive == 24 && !link_get_status(&E[0].l, &s) && s.drive == 12 && s.peer_drive == 24);
+    CHECK(!link_set_drive(&E[0].l, 255, 60)); run(8000);
+    CHECK(W.s[0].drive == 12 && W.s[1].drive == 40 && !link_get_status(&E[0].l, &s) && s.peer_drive == 40); /* its own limit */
+    CHECK(link_set_drive(&E[0].l, 61, 255) == LINK_ERR_VALUE && W.s[0].drive == 12);
+    station_id(0, "N0CALX", 60); CHECK(!link_set_drive(&E[0].l, 255, 0)); run(15000); CHECK(W.s[1].drive == 40); /* a stranger */
+    CHECK(link_set_channel(&E[0].l, 2450000000u) == LINK_ERR_VALUE && !link_set_channel(&E[0].l, 2449700000u));
+
+    station_id(0, "N0CALL", 60); link_set_channel(&E[1].l, 2449700000u);
+    until_sent(0, 1, 30, 20000); E[1].next = E[1].dup = 0;
+    /* as if 8 of the 9 minutes had passed */
+    for (int i = 0; i < 2; i++) W.s[i].node.link.t_id = W.ms - 480000;
+    a = W.s[0].ids; b = W.s[1].ids; int k = 0, t0 = (int)W.ms;
+    while (W.ms - (uint32_t)t0 < 75000) { feed(0, &k, 1000000, 30); run(5); }
+    printf("    still busy after 9 minutes: %d and %d more, %d messages\n", W.s[0].ids - a, W.s[1].ids - b, E[1].got);
+    CHECK(W.s[0].ids == a + 1 && W.s[1].ids == b + 1 && !E[0].fails); clean(1);
+}
 static const struct { const char *n; void (*f)(void); } S[] = {
     { "hello", s_hello }, { "file", s_file }, { "weak", s_weak }, { "offset", s_offset }, { "fade", s_fade },
     { "oneway-fade", s_oneway_fade }, { "both", s_both }, { "lock", s_lock }, { "edge", s_edge },
     { "giveup", s_giveup }, { "noack", s_noack }, { "channel", s_channel }, { "serial", s_serial },
     { "serial-hold", s_serial_hold }, { "mixed", s_mixed }, { "mixed-noack", s_mixed_noack },
     { "restart", s_restart }, { "swap", s_swap },
-    { "bursts", s_bursts } };
+    { "bursts", s_bursts }, { "station", s_station } };
 #define NS ((int)(sizeof S / sizeof S[0]))
 
 int main(int ac, char **av)

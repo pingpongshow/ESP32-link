@@ -78,8 +78,8 @@ build/linkctl PORT status
 - These are not Wi-Fi signals, so a module's Wi-Fi approval does not cover them. You are
   responsible for following the radio rules where you are.
 - Start with boards close together, or through a cable and attenuators.
-- Leave the drive at the setting supplied (120, the weakest). **Higher numbers are not
-  weaker:** the setting wraps, and 136 and up are far louder.
+- Power starts at the weakest setting. Raise it with `linkctl PORT power STEPS`, a little at a
+  time. In the driver itself, never set the attenuation above 120: it wraps and is far louder.
 - An amplifier needs filtering, and its output checked, before it goes on an antenna.
 - **Nothing is encrypted or authenticated.** Anyone nearby can read or send messages.
 

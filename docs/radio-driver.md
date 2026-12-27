@@ -15,11 +15,28 @@ synthesiser under it 100,000 times a second, in steps of 458 Hz, to draw the chi
   briefly wrong by about 117 kHz. A middle value is written first so that the two errors
   cancel, and what is left is carried into the next step (`radio/el_chirp.h`).
 - Rounding is carried forward too, so phase errors never build up.
-- Drive is the tone generator's attenuation, fixed at 120, the weakest. **Never go above
+- Drive is the tone generator's attenuation. It starts at 120, the weakest, and
+  `linkctl power` lowers it by up to 60 (`DRIVE_MAX`). What each step adds in dB has not
+  been measured. **Never go above
   120:** the value wraps, and 136 to 248 are far louder.
 - Different chips do not send the same power at the same setting. Against Wi-Fi's nominal
   2 dBm the test boards gave roughly -14 dBm (original ESP32) and +8 to +12 dBm (S3). These
   are rough estimates, not measurements with an instrument.
+
+## Licensed stations
+
+    NODE_FLAGS="-DSTATION=N0CALL" tools/build_firmware.sh
+
+For a licensed amateur, with your own call sign in place of `N0CALL`:
+
+- The board sends `DE N0CALL` in plain text after its first packet, every 9 minutes while in
+  use, and once about 15 s after it goes quiet.
+- The channel starts at 2449.7 MHz and cannot be set above 2449.8, so that the whole 200 kHz
+  signal stays inside the US amateur band, 2390 to 2450 MHz.
+- Boards with the same call sign can set each other's drive over the air. This is a check on
+  a name sent in the clear, not security.
+
+You remain responsible for following your licence.
 
 ## Receiving
 

@@ -12,6 +12,7 @@ typedef struct {
     double bursts_hz, burst_us; /* interference, four times the signal */
     int burst;                  /* samples left of one */
     float freq, trim;
+    int drive, ids;             /* steps above the weakest; identifications sent */
     el_tx tx; txsim ts; rxsim fe; el_rx rx;
     el_node node;
 } station;

@@ -12,7 +12,7 @@ static int r_send(void *c, int sf, const uint8_t *d, int n)
     s->ts.fm_rec_hz = 40000; s->ts.fm_step_hz = 458; /* like the S3 synthesiser */
     s->ts.drift_ppm_s = s->w->drift;
     txsim_start(&s->ts, s->ppm - o->ppm);
-    s->sending = 1;
+    s->sending = 1; s->ids += (d[0] & 7) == 3;
     return 0;
 }
 static void r_listen(void *c, int sf, float f, float trim)
@@ -22,6 +22,7 @@ static void r_listen(void *c, int sf, float f, float trim)
     if (sf > s->sf_max) s->too_slow++;
     el_rx_set_trim(&s->rx, trim); el_rx_set_sf(&s->rx, sf); s->sf = sf;
 }
+static void r_drive(void *c, int steps) { ((station *)c)->drive = steps; }
 static int r_busy(void *c) { station *s = c; return s->turn > 0 || el_rx_busy(&s->rx); }
 static float r_air(void *c, int sf, int n) { (void)c; el_modem_cfg m; el_modem_default(&m); return el_airtime_ms(&m, sf, n); }
 static void r_got(void *u, const uint8_t *d, int n, const el_rx_info *i)
@@ -38,7 +39,7 @@ void world_station(world *w, int id, const el_link_cfg *c, int serial, double pp
     el_modem_cfg m; el_modem_default(&m); m.fc_hz = c->freq_hz;
     s->sf_max = el_rate_sf(c->home); s->too_slow = 0;
     el_rx_init(&s->rx, &m, 11, r_got, s);
-    el_radio r = { s, r_send, r_listen, r_busy, r_air };
+    el_radio r = { s, r_send, r_listen, r_busy, r_air, r_drive };
     el_node_init(&s->node, serial, c, &r, wr, ctx, (uint32_t)(rng_u(&w->r) * 4e9), w->ms);
 }
 

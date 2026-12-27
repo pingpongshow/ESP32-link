@@ -175,7 +175,7 @@ int main(int ac, char **av)
     if (ac < 3) {
         fprintf(stderr, "usage: linkctl PORT command\n"
             "  status | send TEXT | listen | chat\n  sendfile FILE | recvfile [FOLDER]\n"
-            "  rangetest [RESULTS.csv]\n  rate LEVEL | auto [SLOWEST FASTEST] | channel MHZ\n  levels: sf11 (slowest, longest reach) sf10 sf9 sf8 sf7 sf6 sf5\n");
+            "  rangetest [RESULTS.csv]\n  rate LEVEL | auto [SLOWEST FASTEST] | channel MHZ\n  power STEPS [OTHER_END] (the other end needs the same call sign)\n  levels: sf11 (slowest, longest reach) sf10 sf9 sf8 sf7 sf6 sf5\n");
         return 2;
     }
     link_t *l = link_open(av[1]); const char *c = av[2]; int r = 0;
@@ -207,6 +207,15 @@ int main(int ac, char **av)
     else if (!strcmp(c, "rate") && ac > 3) r = link_set_rate(l, level(av[3]));
     else if (!strcmp(c, "auto")) r = ac > 4 ? link_set_auto(l, level(av[3]), level(av[4])) : link_set_auto(l, LINK_SF11, LINK_SF5);
     else if (!strcmp(c, "channel") && ac > 3) r = link_set_channel(l, (uint32_t)(atof(av[3]) * 1e6 + 0.5));
+    else if (!strcmp(c, "power") && ac > 3) {
+        link_status_t s; int own = atoi(av[3]), peer = ac > 4 ? atoi(av[4]) : 255;
+        r = link_set_drive(l, own, peer);
+        if (!r) r = link_get_status(l, &s);
+        for (int k = 0; !r && peer != 255 && s.peer_drive == 255 && k < 400; k++) { for (int i = 0; i < 2; i++) idle(l); r = link_get_status(l, &s); }
+        if (!r) printf("this board %d steps, ", s.drive);
+        if (!r) printf(s.peer_drive == 255 ? "other end not known\n" : "other end %d steps\n", s.peer_drive);
+        if (!r && peer != 255 && s.peer_drive != peer) return 1;
+    }
     else { fprintf(stderr, "unknown command\n"); return 2; }
     if (r < 0) { fprintf(stderr, "%s\n", why(r)); return 1; }
     link_close(l);

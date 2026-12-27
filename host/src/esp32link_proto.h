@@ -15,13 +15,15 @@ enum { /* host to modem */
     LP_SEND = 1,      /* want_ack, data            -> LP_REPLY i16 handle or error */
     LP_LIMITS = 2,    /* slow, fast                -> LP_REPLY i16 */
     LP_CHANNEL = 3,   /* u32 Hz                    -> LP_REPLY i16 */
+    LP_DRIVE = 5,     /* own, other end's: steps above the weakest, 255 = leave -> LP_REPLY i16 */
     LP_STATUS = 4,    /*                           -> LP_STATUS_IS */
     /* modem to host */
     LP_REPLY = 0x81, LP_STATUS_IS = 0x82,
     LP_RECEIVED = 0x83, /* from[7], data */
     LP_SENT = 0x84      /* i16 handle, ok */
 };
-#define LP_STATUS_LEN 45
+#define LP_STATUS_LEN 45      /* version 0.1.0 */
+#define LP_STATUS_LEN2 47     /* with both drives */
 
 typedef struct { uint8_t raw[LP_RAW_MAX + 2]; int n, left, code, bad; } lp_decoder;
 /* Feed one byte. Returns the length of command+sequence+body when a good frame

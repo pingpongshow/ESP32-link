@@ -20,6 +20,7 @@ extern "C" {
 #define EL_MSG_MAX 1024
 #define EL_QUEUE 4
 #define EL_RATES 7 /* 0 = SF11 (slowest) to 6 = SF5 */
+#define EL_NO_DRIVE 255
 #define EL_MEET 1  /* SF10: the slowest that every board can receive */
 
 /* What the link needs from a radio driver and modem. */
@@ -31,6 +32,8 @@ typedef struct {
     void (*listen)(void *ctx, int sf, float freq_hz, float trim_hz);
     int (*busy)(void *ctx); /* a packet is arriving */
     float (*airtime_ms)(void *ctx, int sf, int len);
+    /* Optional. Send harder: steps above the weakest drive. */
+    void (*drive)(void *ctx, int steps);
 } el_radio;
 
 typedef struct {
@@ -51,6 +54,10 @@ typedef struct {
     uint32_t give_up_ms;     /* drop a message after this long */
     uint32_t turnaround_ms;  /* transmit to receive, with some to spare */
     int retune;              /* follow the other end's frequency */
+    /* For a licensed station: a call sign to send in plain text, "DE <station>", at the
+     * first packet, every 9 minutes while in use, and once it goes quiet. */
+    char station[13];
+    int drive_max;           /* steps above the weakest drive that may be set */
 } el_link_cfg;
 
 typedef struct {
@@ -60,6 +67,7 @@ typedef struct {
     char peer[7];
     int connected, queued;
     uint32_t tx_packets, rx_packets, resends, failed, recoveries;
+    int drive, peer_drive;          /* steps above the weakest; EL_NO_DRIVE = not known */
 } el_link_status;
 
 typedef struct { int used, len, want_ack, handle; uint16_t id; uint8_t data[EL_MSG_MAX]; } el_msg;
@@ -100,6 +108,11 @@ typedef struct {
     uint32_t t_hint, t_trim; /* when that came, and when trim was last confirmed */
     int hinted, trimmed;     /* trimmed: 1 = by damaged packets only, 2 = by a good one */
     uint8_t rx_errs;
+    /* station identification and drive */
+    int id_owed, id_now;     /* sent something since the last one; the other end wants one */
+    uint32_t t_id, t_tx;
+    int ask, asks;           /* drive wanted of the other end, and tries so far */
+    uint32_t t_ask;
     el_link_status st;
     uint8_t pkt[256];
 } el_link;
@@ -113,6 +126,10 @@ int el_link_send(el_link *l, const uint8_t *data, int len, int want_ack); /* han
 int el_link_space(const el_link *l); /* free queue places */
 int el_link_set_limits(el_link *l, int slow, int fast);
 void el_link_set_channel(el_link *l, float freq_hz); /* set both ends alike */
+/* Steps above the weakest drive, for this end and the other; EL_NO_DRIVE leaves it alone.
+ * Only stations with a call sign can set the other end. It obeys only the same call sign, and limits it to its own maximum.
+ * What it then uses shows in peer_drive. 0, or -1 if not allowed. */
+int el_link_set_drive(el_link *l, int own, int peer);
 void el_link_get_status(const el_link *l, el_link_status *s);
 
 void el_link_poll(el_link *l, uint32_t now_ms); /* call every few ms */

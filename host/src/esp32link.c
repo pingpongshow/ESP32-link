@@ -35,6 +35,7 @@ static void frame(link_t *l, int n)
             s->sent = lp_get32(b + 26); s->received = lp_get32(b + 30);
             s->resends = lp_get32(b + 34); s->failed = b[38] | (uint32_t)b[39] << 8;
             s->recoveries = lp_get32(b + 40);
+            s->drive = n - 2 >= LP_STATUS_LEN2 ? b[45] : 255; s->peer_drive = n - 2 >= LP_STATUS_LEN2 ? b[46] : 255;
             l->reply = 0; l->got = 1;
         }
         break;
@@ -110,6 +111,8 @@ int link_send(link_t *l, const void *data, int len, int want_ack)
 int link_set_auto(link_t *l, int slow, int fast)
 { uint8_t b[2] = { (uint8_t)slow, (uint8_t)fast }; return call(l, LP_LIMITS, b, 2, 0, 0); }
 int link_set_rate(link_t *l, int rate) { return link_set_auto(l, rate, rate); }
+int link_set_drive(link_t *l, int own, int peer)
+{ if (own < 0 || own > 255 || peer < 0 || peer > 255) return LINK_ERR_VALUE; uint8_t b[2] = { (uint8_t)own, (uint8_t)peer }; return call(l, LP_DRIVE, b, 2, 0, 0); }
 int link_set_channel(link_t *l, uint32_t hz) { uint8_t b[4]; lp_put32(b, hz); return call(l, LP_CHANNEL, b, 4, 0, 0); }
 int link_get_status(link_t *l, link_status_t *o)
 { int r = call(l, LP_STATUS, 0, 0, 0, 0); if (!r && o) *o = l->st; return r; }

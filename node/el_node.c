@@ -37,11 +37,13 @@ static void command(el_node *n, int len)
     case LP_LIMITS: if (bn == 2 && !el_link_set_limits(&n->link, b[0], b[1])) r = 0; break;
     case LP_CHANNEL: {
         uint32_t hz = bn == 4 ? lp_get32(b) : 0;
-        if (hz >= 2400000000u && hz <= 2483500000u) { el_link_set_channel(&n->link, (float)hz); r = 0; }
+        /* A licensed station keeps the whole signal inside the amateur band, 2390 to 2450 MHz. */
+        if (hz >= 2400000000u && hz <= (n->link.cfg.station[0] ? 2449800000u : 2483500000u)) { el_link_set_channel(&n->link, (float)hz); r = 0; }
         break;
     }
+    case LP_DRIVE: if (bn == 2 && !el_link_set_drive(&n->link, b[0], b[1])) r = 0; break;
     case LP_STATUS: {
-        el_link_status s; uint8_t o[LP_STATUS_LEN] = {0};
+        el_link_status s; uint8_t o[LP_STATUS_LEN2] = {0};
         el_link_get_status(&n->link, &s);
         o[0] = (uint8_t)s.rate; o[1] = (uint8_t)s.slow; o[2] = (uint8_t)s.fast;
         o[3] = (uint8_t)(s.connected << 7 | s.queued);
@@ -49,6 +51,7 @@ static void command(el_node *n, int len)
         memcpy(o + 20, s.peer, 6);
         lp_put32(o + 26, s.tx_packets); lp_put32(o + 30, s.rx_packets); lp_put32(o + 34, s.resends);
         o[38] = (uint8_t)s.failed; o[39] = (uint8_t)(s.failed >> 8); lp_put32(o + 40, s.recoveries);
+        o[45] = (uint8_t)s.drive; o[46] = (uint8_t)s.peer_drive;
         out(n, LP_STATUS_IS, f[1], o, sizeof o, 0, 0);
         return;
     }

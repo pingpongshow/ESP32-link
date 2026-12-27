@@ -35,6 +35,7 @@ typedef struct {
     char peer[7];
     int connected, queued;
     uint32_t sent, received, resends, failed, recoveries;
+    int drive, peer_drive;             /* steps above the weakest; 255 = not known */
 } link_status_t;
 
 typedef void (*link_receive_cb)(void *user, const char *from, const uint8_t *data, int len);
@@ -65,6 +66,10 @@ int link_send(link_t *l, const void *data, int len, int want_ack); /* handle >0,
 int link_set_rate(link_t *l, int rate);                 /* lock one rate */
 int link_set_auto(link_t *l, int slowest, int fastest); /* automatic, within limits */
 int link_set_channel(link_t *l, uint32_t hz);           /* set both ends alike */
+/* Steps above the weakest drive, for this board and the other one; 255 leaves it alone. The
+ * other one can be set only if both were built with the same call sign; what it then uses
+ * shows in the status. */
+int link_set_drive(link_t *l, int own, int peer);
 int link_get_status(link_t *l, link_status_t *out);
 
 #if defined(__unix__) || defined(__APPLE__)

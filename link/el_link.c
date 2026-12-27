@@ -4,15 +4,16 @@
 /* Packet: type/flags(1) sender(4) dest(1) message id(2) offset(2) rates(1) ...
  *   data:  payload
  *   rates: the slowest this end can receive, and the rate asked for or agreed
- *   reply: snr in 0.5 dB(1) resend count(1) frequency offset in 10 Hz(2)   */
+ *   reply: snr in 0.5 dB(1) resend count(1) frequency offset in 10 Hz(2)
+ *   identification: own drive(1) drive wanted of the other end(1) "DE CALLSIGN" */
 #define HDR 11
 #define ACK_LEN (HDR + 4)
-enum { T_DATA = 1, T_ACK = 2 };
+enum { T_DATA = 1, T_ACK = 2, T_ID = 3 };
 #define F_LAST 0x08     /* data: end of the message */
 #define F_WAIT 0x08     /* reply: no room, nothing was kept */
 #define F_WANT_ACK 0x10
 #define VERSION 0x40 /* 0x20 had three rates */
-enum { IDLE, SENDING, WAIT_ACK, REPLY_DUE, REPLYING };
+enum { IDLE, SENDING, WAIT_ACK, REPLY_DUE, REPLYING, IDENTIFYING };
 
 static const int SF[EL_RATES] = { 11, 10, 9, 8, 7, 6, 5 };
 static const int FRAG[EL_RATES] = { 48, 80, 120, 180, 240, 240, 240 }; /* keeps SF11 packets near 1 s */
@@ -28,6 +29,9 @@ static const float NEED[EL_RATES] = { -18.5f, -15.7f, -12.8f, -10.3f, -7.5f, -4.
 #define TRIM_MS 60000   /* keep following a frequency for this long after it was last heard */
 #define HINT_MS 10000   /* two damaged packets this close together must agree ... */
 #define HINT_HZ 1500    /* ... to within this */
+#define ID_MS 540000    /* identify this often; the rules say every 10 minutes */
+#define ID_QUIET_MS 15000 /* and this long after the last packet */
+#define ASKS 10         /* times to ask for another drive */
 #define CUT_MIN 24
 #define HOLD_MIN 3
 #define HOLD_MAX 48
@@ -103,7 +107,7 @@ void el_link_init(el_link *l, const el_link_cfg *c, const el_radio *r, const el_
     l->cut = FRAG[EL_RATES - 1]; l->bad_rate = EL_RATES; l->hold_len = HOLD_MIN; l->last_heard = now; l->t_turn = now + MEET_MS;
     if (l->cfg.slow < c->home) l->cfg.slow = c->home;
     l->next_handle = 1; l->next_id = (uint16_t)rnd(l, 65536);
-    l->t_next = now;
+    l->t_next = now; l->t_id = now - ID_MS; l->ask = EL_NO_DRIVE; l->st.peer_drive = EL_NO_DRIVE;
     listen(l);
 }
 
@@ -143,6 +147,20 @@ void el_link_get_status(const el_link *l, el_link_status *s)
     *s = l->st;
     s->rate = l->rate; s->sf = SF[l->rate]; s->slow = clamp(l, 0); s->fast = clamp(l, EL_RATES - 1);
     s->connected = l->fresh; s->queued = EL_QUEUE - el_link_space(l);
+}
+
+static void own_drive(el_link *l, int d)
+{
+    l->st.drive = d < 0 ? 0 : d > l->cfg.drive_max ? l->cfg.drive_max : d;
+    if (l->radio.drive) l->radio.drive(l->radio.ctx, l->st.drive);
+}
+int el_link_set_drive(el_link *l, int own, int peer)
+{
+    if (own != EL_NO_DRIVE && (own < 0 || own > l->cfg.drive_max)) return -1;
+    if (peer != EL_NO_DRIVE && (!l->cfg.station[0] || peer < 0 || peer > l->cfg.drive_max)) return -1;
+    if (own != EL_NO_DRIVE) own_drive(l, own);
+    if (peer != EL_NO_DRIVE) { l->ask = peer; l->asks = 0; l->t_ask = l->now; l->st.peer_drive = EL_NO_DRIVE; }
+    return 0;
 }
 
 static int header(el_link *l, int type, uint16_t id, int off, int want)
@@ -224,12 +242,39 @@ static void transmit(el_link *l)
     memcpy(l->pkt + h, m->data + l->off, (size_t)n);
     l->frag = n;
     if (l->radio.send(l->radio.ctx, SF[l->tx_rate], l->pkt, h + n)) { l->t_next = l->now + 5; return; }
-    l->state = SENDING; l->st.tx_packets++;
+    l->state = SENDING; l->id_owed = 1; l->st.tx_packets++;
     if (l->tries++) l->st.resends++;
+}
+
+static int id_text(const el_link *l, char *o)
+{ memcpy(o, "DE ", 3); strcpy(o + 3, l->cfg.station); return 3 + (int)strlen(l->cfg.station); }
+/* Send the call sign if one is due. */
+static int identify(el_link *l)
+{
+    if (!l->cfg.station[0]) return 0;
+    uint32_t quiet = ID_QUIET_MS + 250u * (hash8(l->call) & 15); /* not both ends at once */
+    int asking = l->ask != EL_NO_DRIVE && after(l->now, l->t_ask);
+    if (asking && l->asks >= ASKS) { l->ask = EL_NO_DRIVE; asking = 0; }
+    if (!l->id_now && !asking && !(l->id_owed && (l->now - l->t_id >= ID_MS || l->now - l->t_tx >= quiet))) return 0;
+    if (!after(l->now, l->t_next)) return 0;
+    char text[16];
+    int h = header(l, T_ID, 0, 0, l->rate), n = id_text(l, text);
+    l->pkt[h] = (uint8_t)l->st.drive; l->pkt[h + 1] = (uint8_t)(asking ? l->ask : EL_NO_DRIVE);
+    memcpy(l->pkt + h + 2, text, (size_t)n);
+    if (l->radio.send(l->radio.ctx, SF[l->rate], l->pkt, h + 2 + n)) { l->t_next = l->now + 5; return 1; }
+    if (asking) { l->asks++; l->t_ask = l->now + 3 * air(l, l->rate, h + 2 + n) + 200 + rnd(l, 200); }
+    l->state = IDENTIFYING; l->id_owed = l->id_now = 0; l->t_id = l->now;
+    return 1;
 }
 
 void el_link_tx_done(el_link *l)
 {
+    l->t_tx = l->now;
+    if (l->state == IDENTIFYING) {
+        l->state = IDLE; l->t_next = l->now + 2 * l->cfg.turnaround_ms;
+        if (l->ask != EL_NO_DRIVE) l->t_next += 2 * air(l, l->rate, HDR + 18); /* room for the answer */
+        return;
+    }
     if (l->state == REPLYING) {
         l->state = IDLE;
         if (l->reply_rate != l->rate) {
@@ -275,10 +320,11 @@ static void no_reply(el_link *l)
 void el_link_poll(el_link *l, uint32_t now)
 {
     l->now = now;
-    if (l->state == SENDING || l->state == REPLYING) return;
+    if (l->state == SENDING || l->state == REPLYING || l->state == IDENTIFYING) return;
     if (l->state == REPLY_DUE) {
         if (!after(now, l->t_next)) return;
         l->state = l->radio.send(l->radio.ctx, SF[l->rate], l->pkt, ACK_LEN) ? IDLE : REPLYING;
+        if (l->state == REPLYING) l->id_owed = 1;
         return;
     }
     int busy = l->radio.busy(l->radio.ctx);
@@ -303,6 +349,7 @@ void el_link_poll(el_link *l, uint32_t now)
     /* Calls change rate themselves, after each try. */
     if (meeting(l) && after(now, l->t_turn) && !m->used) turn(l);
 
+    if (identify(l)) return;
     if (!m->used || !after(now, l->t_next)) return;
     if (now - l->t_start > l->cfg.give_up_ms) { finish(l, 0); return; }
     if (!meeting(l) && l->rate != home(l)) {
@@ -348,6 +395,18 @@ void el_link_rx(el_link *l, const uint8_t *d, int len, float snr, float level, f
     int off = d[8] | d[9] << 8, want = d[10] >> 4, floor = d[10] & 15, type = d[0] & 7;
     if (want >= EL_RATES || floor > EL_MEET || l->state == SENDING || l->state >= REPLY_DUE) return;
 
+    if (type == T_ID) {
+        char text[16];
+        int n = l->cfg.station[0] ? id_text(l, text) : 0;
+        if (len < HDR + 2 || l->state == WAIT_ACK) return;
+        l->st.peer_drive = d[HDR];
+        /* An order counts only from the same station. */
+        if (d[HDR + 1] != EL_NO_DRIVE && n && len == HDR + 2 + n && !memcmp(d + HDR + 2, text, (size_t)n)) {
+            own_drive(l, d[HDR + 1]);
+            l->id_now = 1; l->t_next = l->now + 2 * l->cfg.turnaround_ms;
+        } else if (d[HDR + 1] == EL_NO_DRIVE && l->ask != EL_NO_DRIVE && l->asks) l->ask = EL_NO_DRIVE;
+        return;
+    }
     if (type == T_ACK) {
         el_msg *m = &l->q[l->qh];
         if (len < ACK_LEN || !m->used || !m->want_ack || id != m->id || off > m->len || off < l->off) return;

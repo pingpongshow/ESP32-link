@@ -14,13 +14,17 @@
 | `rate LEVEL` | Holds one level: `sf11` (slowest, longest reach) to `sf5` |
 | `auto [SLOWEST FASTEST]` | Automatic, optionally within limits, such as `auto sf10 sf7` |
 | `channel MHZ` | Changes channel; do the same on the other board |
+| `power STEPS [OTHER]` | Raises the drive this many steps above the weakest, 0 to 60; `OTHER` sets the other board over the air |
 
 `slow`, `medium` and `fast` also work, for SF11, SF9 and SF7.
 
 - A message can be up to 1024 bytes. Undelivered messages are given up after 60 s without progress.
 - Start `recvfile` before `sendfile`. It never overwrites a file, refuses unsafe names, and
   keeps the file only if its checksum is right.
-- `rate`, `auto` and `channel` last until the board restarts.
+- Power starts at 0, the weakest. Raise it in small steps, and keep within the rules where
+  you live. Setting the other board needs both built with the same call sign; see
+  [Radio driver](radio-driver.md#licensed-stations). `power 255 OTHER` leaves this board alone.
+- `rate`, `auto`, `channel` and `power` last until the board restarts.
 - A board cannot be set to a level it is unable to receive. If only the *other* board cannot
   receive the level you chose, the link uses the nearest that it can.
 - It returns 0 on success, 1 on failure and 2 for a mistake in the command.
